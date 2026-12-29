@@ -241,5 +241,4 @@ Issues and pull requests are welcome!
 
 ## License
 
-Released under the [MIT License](LICENSE).#   P i x e l L e n s  
- 
+Released under the [MIT License](LICENSE).#

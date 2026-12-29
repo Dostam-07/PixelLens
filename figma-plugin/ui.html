@@ -1,0 +1,1565 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PixelLens</title>
+  <style>
+    :root {
+      --bg: #2c2c2c;
+      --surface: #1e1e1e;
+      --surface-hover: #383838;
+      --border: #404040;
+      --border-focus: #0d99ff;
+      --text: #ffffff;
+      --text-2: #b3b3b3;
+      --text-3: #8c8c8c;
+      --accent: #0d99ff;
+      --accent-hover: #0a84df;
+      --ok: #22c55e;
+      --ok-bg: rgba(34,197,94,0.14);
+      --err: #f87171;
+      --err-bg: rgba(248,113,113,0.12);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; overflow: hidden; }
+    body {
+      margin: 0; padding: 0;
+      background: var(--bg); color: var(--text);
+      font: 11px/1.45 Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex; flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top bar */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      background: var(--bg); flex-shrink: 0;
+    }
+    .brand { display: flex; align-items: center; gap: 7px; }
+    .brand-mark {
+      width: 20px; height: 20px; border-radius: 5px;
+      background: linear-gradient(135deg, #0d99ff, #6366f1);
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font: 800 10px/1 Inter, sans-serif;
+    }
+    .brand h1 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: -0.01em; }
+    .bridge-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 8px; border-radius: 99px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-size: 10px; font-weight: 500; color: var(--text-3);
+    }
+    .bridge-pill i { width: 6px; height: 6px; border-radius: 99px; background: #666; }
+    .bridge-pill.on { color: #86efac; border-color: rgba(34,197,94,0.35); background: var(--ok-bg); }
+    .bridge-pill.on i { background: var(--ok); }
+
+    /* Segmented navigation */
+    .tabs-wrap { padding: 10px 14px 8px; flex-shrink: 0; }
+    .tabs {
+      display: flex; gap: 2px; padding: 2px;
+      border-radius: 7px; background: var(--surface);
+      border: 1px solid #353535;
+    }
+    .tabs button {
+      all: unset; flex: 1; height: 26px; border-radius: 5px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      font: 500 11px/1 inherit; color: var(--text-2); cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+    .tabs button:hover { color: var(--text); }
+    .tabs button.active { background: #3f3f3f; color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.28); }
+    .tabs svg { width: 12px; height: 12px; opacity: 0.85; }
+
+    /* Scrollable tab body */
+    .pane {
+      display: none; flex: 1; flex-direction: column; gap: 10px;
+      min-height: 0; overflow-y: auto; overflow-x: hidden;
+      padding: 4px 14px 12px;
+      scrollbar-width: thin; scrollbar-color: #555 transparent;
+    }
+    .pane::-webkit-scrollbar { width: 6px; }
+    .pane::-webkit-scrollbar-thumb { background: #525252; border-radius: 99px; }
+    .pane::-webkit-scrollbar-track { background: transparent; }
+    .pane > * { flex-shrink: 0; }
+    .pane.active { display: flex; }
+
+    .lead { margin: 0; color: var(--text-2); font-size: 11px; line-height: 1.45; }
+    .lead strong { color: var(--text); font-weight: 600; }
+
+    /* Dropzone */
+    .drop {
+      border: 1px dashed #555; border-radius: 8px;
+      background: var(--surface); padding: 16px 12px;
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      text-align: center; cursor: pointer; transition: border-color 0.12s, background 0.12s;
+    }
+    .drop:hover, .drop.over { border-color: var(--accent); background: rgba(13,153,255,0.08); }
+    .drop-ico {
+      width: 30px; height: 30px; border-radius: 8px;
+      background: #2b2b2b; border: 1px solid #404040;
+      display: flex; align-items: center; justify-content: center; color: var(--text-2);
+    }
+    .drop-title { font-size: 11.5px; font-weight: 600; color: var(--text); }
+    .drop-sub { font-size: 10px; color: var(--text-3); }
+
+    /* Uploaded file preview card */
+    .file-card {
+      display: none; align-items: center; gap: 10px;
+      padding: 8px; border-radius: 8px;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+    .file-card.show { display: flex; }
+    .file-thumb {
+      width: 48px; height: 48px; border-radius: 5px;
+      background: #141414; border: 1px solid #383838;
+      object-fit: contain; flex-shrink: 0;
+    }
+    .file-meta { flex: 1; min-width: 0; }
+    .file-name { font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-dim { font-size: 10px; color: var(--text-3); margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .icon-btn {
+      width: 28px; height: 28px; border-radius: 6px; border: 1px solid transparent;
+      background: transparent; color: var(--text-2); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .icon-btn:hover { background: var(--surface-hover); color: var(--text); }
+
+    /* Section card */
+    .card {
+      background: var(--surface); border: 1px solid #383838; border-radius: 8px;
+      padding: 10px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+    .field-lbl {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 10px; font-weight: 600; color: var(--text-3);
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .field-row { display: flex; gap: 6px; align-items: center; }
+    input[type=text], input[type=password], select {
+      width: 100%; height: 30px; padding: 0 9px; border-radius: 6px;
+      border: 1px solid var(--border); background: #262626; color: var(--text);
+      font: 500 11px/1 inherit; outline: none; transition: border-color 0.12s;
+    }
+    input[type=text]:focus, input[type=password]:focus, select:focus { border-color: var(--border-focus); }
+    select {
+      appearance: none; -webkit-appearance: none; padding-right: 26px; cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 8px center;
+    }
+    select option { background: #262626; color: #fff; }
+    .refresh-btn {
+      width: 30px; height: 30px; border-radius: 6px;
+      border: 1px solid var(--border); background: #262626; color: var(--text-2);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; flex-shrink: 0; transition: background 0.12s, color 0.12s;
+    }
+    .refresh-btn:hover { background: var(--surface-hover); color: #fff; }
+    .refresh-btn:disabled { opacity: 0.45; cursor: default; }
+    .hint { margin: 0; font-size: 10px; line-height: 1.4; color: var(--text-3); }
+
+    textarea {
+      width: 100%; flex: 1 1 92px; min-height: 92px; resize: none; padding: 8px 9px;
+      border-radius: 7px; border: 1px solid var(--border);
+      background: var(--surface); color: #e5e5e5;
+      font: 10.5px/1.45 ui-monospace, Consolas, monospace; outline: none;
+    }
+    textarea:focus { border-color: var(--border-focus); }
+
+    .check-row {
+      display: flex; align-items: center; gap: 7px; cursor: pointer;
+      color: var(--text-2); font-size: 10.5px; user-select: none;
+    }
+    .check-row input { accent-color: var(--accent); margin: 0; }
+
+    .row { display: flex; gap: 6px; align-items: center; }
+    button.btn {
+      height: 32px; padding: 0 12px; border-radius: 6px;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid transparent; font: 600 11px/1 inherit;
+      cursor: pointer; white-space: nowrap; transition: background 0.12s, opacity 0.12s;
+    }
+    .primary { flex: 1; background: var(--accent); color: #fff; }
+    .primary:hover { background: var(--accent-hover); }
+    .primary:disabled { opacity: 0.5; cursor: default; }
+    .ghost { background: #363636; border-color: var(--border); color: var(--text); }
+    .ghost:hover { background: #424242; }
+    .danger { background: var(--err-bg); border-color: rgba(248,113,113,0.35); color: var(--err); }
+    .danger:hover { background: rgba(248,113,113,0.22); }
+
+    .codebox {
+      background: var(--surface); border: 1px solid #383838; border-radius: 6px;
+      padding: 8px 10px; font: 10px/1.5 ui-monospace, Consolas, monospace; color: #7cc4fa;
+    }
+    .codebox strong { color: #fff; }
+
+    /* Progress bar inside footer */
+    .prog-wrap { display: none; flex-direction: column; gap: 5px; }
+    .prog-wrap.show { display: flex; }
+    .prog-track { height: 4px; border-radius: 99px; background: #3b3b3b; overflow: hidden; }
+    .prog-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 99px; transition: width 0.2s ease; }
+
+    /* Sticky bottom footer */
+    .footer {
+      flex-shrink: 0; border-top: 1px solid var(--border);
+      background: var(--bg); padding: 9px 14px 10px;
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    #status {
+      font-size: 10.5px; line-height: 1.35; min-height: 14px;
+      color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    #status.err { color: var(--err); white-space: normal; }
+    #status.ok { color: #86efac; }
+    #status.run { color: #7cc4fa; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <span class="brand-mark">P</span>
+      <h1>PixelLens Importer</h1>
+    </div>
+    <span class="bridge-pill" id="bridgeDot"><i></i><span id="bridgeTxt">Bridge off</span></span>
+  </div>
+
+  <div class="tabs-wrap">
+    <div class="tabs">
+      <button class="active" data-tab="import" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/></svg>
+        Import
+      </button>
+      <button data-tab="image" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        Image → AL
+      </button>
+      <button data-tab="url" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 010 18M12 3a15 15 0 000 18"/></svg>
+        URL / Local
+      </button>
+    </div>
+  </div>
+
+  <!-- TAB 1: IMPORT -->
+  <div class="pane active" id="pane-import">
+    <p class="lead">Drop a <strong>.zip</strong>, <strong>.pixellens.json</strong>, <strong>.svg</strong>, or image — or paste directly below.</p>
+    <div class="drop" id="drop">
+      <span class="drop-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4m0 0l-4 4m4-4l4 4M4 20h16"/></svg></span>
+      <span class="drop-title">Drop files or click to browse</span>
+      <span class="drop-sub">ZIP, JSON, SVG, PNG, JPG, WebP</span>
+    </div>
+    <label class="check-row">
+      <input id="zipAutoAL" type="checkbox" checked>
+      <span>Prefer Auto Layout JSON in ZIP; auto-segment images</span>
+    </label>
+    <textarea id="input" placeholder='Paste {"format":"pixellens-figma",...} or <svg>...</svg>'></textarea>
+    <input id="file" type="file" accept=".zip,.json,.svg,.png,.jpg,.jpeg,.webp,application/zip,application/json,image/*" multiple style="display:none">
+    <div class="row">
+      <button class="btn ghost" id="fileBtn" type="button">Load</button>
+      <button class="btn ghost" id="pasteBtn" type="button">Paste</button>
+      <button class="btn ghost" id="pullBtn" type="button" title="Pull latest pushed page from Chrome">Pull</button>
+      <button class="btn primary" id="import" type="button">Import to Figma</button>
+    </div>
+  </div>
+
+  <!-- TAB 2: IMAGE -> AUTO LAYOUT -->
+  <div class="pane" id="pane-image">
+    <div class="drop" id="imgDrop">
+      <span class="drop-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg></span>
+      <span class="drop-title">Drop screenshot or click to browse</span>
+      <span class="drop-sub">PNG, JPG, WebP — full pages auto-slice into sections</span>
+    </div>
+    <div class="file-card" id="fileCard">
+      <img class="file-thumb" id="imgPrev" alt="">
+      <div class="file-meta">
+        <div class="file-name" id="fileName">Screenshot.png</div>
+        <div class="file-dim" id="fileDim">—</div>
+      </div>
+      <button class="icon-btn" id="clearImgBtn" type="button" title="Remove image">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <input id="imgFile" type="file" accept="image/*" style="display:none">
+
+    <div class="card">
+      <div class="field">
+        <div class="field-lbl"><span>Engine</span></div>
+        <select id="alMode">
+          <option value="offline">Offline XY-Cut (Instant, no API key)</option>
+          <option value="gemini">Gemini Vision (BYO key · editable text)</option>
+          <option value="openai">OpenAI Vision (BYO key · editable text)</option>
+          <option value="ollama">Local Ollama Vision (Free · local)</option>
+        </select>
+      </div>
+      <p class="hint" id="alHint">Builds nested Auto Layout frames &amp; cropped image slices offline (&lt; 1s). No OCR — pick Gemini, OpenAI, or Ollama for editable text layers.</p>
+
+      <div id="aiOpts" style="display:none;flex-direction:column;gap:8px;padding-top:4px;border-top:1px solid #333">
+        <div class="field">
+          <div class="field-lbl"><span>Model</span></div>
+          <div class="field-row">
+            <select id="aiModelSelect" style="flex:1"></select>
+            <button class="refresh-btn" id="refreshModelsBtn" type="button" title="Refresh models available on your Gemini key">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+          </div>
+          <input id="aiModelCustom" type="text" placeholder="Enter custom model ID" style="display:none;margin-top:4px">
+        </div>
+        <div class="field" id="aiUrlWrap">
+          <div class="field-lbl"><span>Ollama URL</span></div>
+          <input id="aiUrl" type="text" value="http://localhost:11434">
+        </div>
+        <div class="field" id="aiKeyWrap" style="display:none">
+          <div class="field-lbl"><span>API Key</span><span style="text-transform:none;font-weight:400;color:#6e6e6e">Saved locally only</span></div>
+          <input id="aiKey" type="password" placeholder="Paste your API key">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: URL / LOCAL -->
+  <div class="pane" id="pane-url">
+    <p class="lead">Capture any <strong>http://localhost:PORT</strong> dev app or hosted <strong>https://</strong> site as native Auto Layout frames via the local bridge.</p>
+    <div class="card">
+      <div class="field">
+        <div class="field-lbl"><span>App or Website URL</span></div>
+        <input id="urlInput" type="text" placeholder="http://localhost:3000">
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <div class="field-lbl"><span>Viewport</span></div>
+          <select id="urlVp">
+            <option value="1920x1080">Desktop (1920×1080)</option>
+            <option value="820x1180">Tablet (820×1180)</option>
+            <option value="390x844">Mobile (390×844)</option>
+          </select>
+        </div>
+        <div class="field" style="flex:0 0 88px">
+          <div class="field-lbl"><span>Wait (ms)</span></div>
+          <input id="urlWait" type="text" value="2000">
+        </div>
+      </div>
+    </div>
+    <div class="codebox">Run once in terminal:<br><strong>node bridge\server.js</strong><br>Or click <strong>Push</strong> in Chrome on any open tab.</div>
+  </div>
+
+  <!-- STICKY FOOTER -->
+  <div class="footer">
+    <div class="prog-wrap" id="progWrap">
+      <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+    </div>
+    <div class="row" id="actionRowImage" style="display:none">
+      <button class="btn primary" id="convertBtn" type="button">Convert to Auto Layout</button>
+      <button class="btn danger" id="cancelBtn" type="button" style="display:none">Stop</button>
+    </div>
+    <div class="row" id="actionRowUrl" style="display:none">
+      <button class="btn ghost" id="checkBridgeBtn" type="button">Check Bridge</button>
+      <button class="btn primary" id="captureUrlBtn" type="button">Import URL</button>
+    </div>
+    <div id="status">Ready.</div>
+  </div>
+
+  <script>
+(() => {
+  'use strict';
+
+  // Clean-room Image -> Auto Layout engine for PixelLens Figma Plugin
+  // 1) Offline deterministic recursive XY-Cut segmentation (zero API key, < 1s)
+  // 2) Optional Bring-Your-Own Vision AI (local Ollama or user's Gemini/OpenAI key)
+
+  function colorDist(r1, g1, b1, r2, g2, b2) {
+    const dr = r1 - r2, dg = g1 - g2, db = b1 - b2;
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+  }
+
+  function median(arr) {
+    if (!arr.length) return 0;
+    const s = [...arr].sort((a, b) => a - b);
+    return s[s.length >> 1];
+  }
+
+  function sampleBorderColor(rgba, W, H, x0, y0, x1, y1) {
+    const rs = [], gs = [], bs = [];
+    const stepX = Math.max(1, Math.floor((x1 - x0) / 40));
+    const stepY = Math.max(1, Math.floor((y1 - y0) / 40));
+    const push = (x, y) => {
+      if (x < 0 || y < 0 || x >= W || y >= H) return;
+      const idx = (y * W + x) * 4;
+      if (rgba[idx + 3] < 20) return;
+      rs.push(rgba[idx]); gs.push(rgba[idx + 1]); bs.push(rgba[idx + 2]);
+    };
+    // Sample 1px outside the trimmed box when available so tight card rows detect the true surrounding canvas background!
+    const ox0 = Math.max(0, x0 - 1), oy0 = Math.max(0, y0 - 1);
+    const ox1 = Math.min(W - 1, x1), oy1 = Math.min(H - 1, y1);
+    for (let x = ox0; x <= ox1; x += stepX) { push(x, oy0); push(x, oy1); }
+    for (let y = oy0; y <= oy1; y += stepY) { push(ox0, y); push(ox1, y); }
+    if (!rs.length) return { r: 255, g: 255, b: 255 };
+    return { r: median(rs), g: median(gs), b: median(bs) };
+  }
+
+  function regionVariance(rgba, W, x0, y0, x1, y1, bg) {
+    const stepX = Math.max(1, Math.floor((x1 - x0) / 36));
+    const stepY = Math.max(1, Math.floor((y1 - y0) / 36));
+    let fg = 0, total = 0;
+    for (let y = y0; y < y1; y += stepY) {
+      for (let x = x0; x < x1; x += stepX) {
+        const i = (y * W + x) * 4;
+        if (rgba[i + 3] < 20) continue;
+        total++;
+        if (colorDist(rgba[i], rgba[i + 1], rgba[i + 2], bg.r, bg.g, bg.b) > 22) fg++;
+      }
+    }
+    return total ? fg / total : 0;
+  }
+
+  function findBands(isContent, start, end, minGap, minBand) {
+    const bands = [];
+    let inBand = false, bStart = 0, gapRun = 0;
+    for (let i = start; i < end; i++) {
+      if (isContent[i - start]) {
+        if (!inBand) { inBand = true; bStart = i; }
+        gapRun = 0;
+      } else if (inBand) {
+        gapRun++;
+        if (gapRun >= minGap) {
+          const bEnd = i - gapRun + 1;
+          if (bEnd - bStart >= minBand) bands.push([bStart, bEnd]);
+          inBand = false;
+          gapRun = 0;
+        }
+      }
+    }
+    if (inBand) {
+      const bEnd = end - gapRun;
+      if (bEnd - bStart >= minBand) bands.push([bStart, bEnd]);
+    }
+    return bands;
+  }
+
+  // Tightly trim background border pixels around a box
+  function trimBox(rgba, W, x0, y0, x1, y1, bg, tol = 20) {
+    const rowHas = y => {
+      const step = Math.max(1, Math.floor((x1 - x0) / 80));
+      for (let x = x0; x < x1; x += step) {
+        const i = (y * W + x) * 4;
+        if (rgba[i + 3] >= 20 && colorDist(rgba[i], rgba[i + 1], rgba[i + 2], bg.r, bg.g, bg.b) > tol) return true;
+      }
+      return false;
+    };
+    const colHas = x => {
+      const step = Math.max(1, Math.floor((y1 - y0) / 80));
+      for (let y = y0; y < y1; y += step) {
+        const i = (y * W + x) * 4;
+        if (rgba[i + 3] >= 20 && colorDist(rgba[i], rgba[i + 1], rgba[i + 2], bg.r, bg.g, bg.b) > tol) return true;
+      }
+      return false;
+    };
+    while (y0 < y1 - 2 && !rowHas(y0)) y0++;
+    while (y1 > y0 + 2 && !rowHas(y1 - 1)) y1--;
+    while (x0 < x1 - 2 && !colHas(x0)) x0++;
+    while (x1 > x0 + 2 && !colHas(x1 - 1)) x1--;
+    return [x0, y0, x1, y1];
+  }
+
+  // Pure-RGBA recursive XY-Cut segmentation (callable directly in Node unit tests!)
+  function segmentRgba(rgba, W, H, opts = {}) {
+    const maxDepth = opts.maxDepth || 5;
+    const minGap = opts.minGap || Math.max(4, Math.round(Math.min(W, H) * 0.012));
+    const minSize = opts.minSize || 12;
+    let idCounter = 0;
+
+    function split(x0, y0, x1, y1, depth) {
+      const bw = x1 - x0, bh = y1 - y0;
+      const bg = sampleBorderColor(rgba, W, H, x0, y0, x1, y1);
+      const fills = [{ type: 'SOLID', color: { r: bg.r / 255, g: bg.g / 255, b: bg.b / 255, a: 1 } }];
+
+      if (depth >= maxDepth || bw < minSize * 2 || bh < minSize * 2) {
+        return {
+          type: 'RECTANGLE', name: `Region ${++idCounter}`,
+          x: x0, y: y0, w: Math.max(1, bw), h: Math.max(1, bh),
+          crop: { x: x0, y: y0, w: Math.max(1, bw), h: Math.max(1, bh) },
+          fills, cornerRadii: [0, 0, 0, 0], layoutPositioning: 'AUTO'
+        };
+      }
+
+      // 1) Horizontal projection (rows)
+      const rowHas = new Uint8Array(bh);
+      const sx = Math.max(1, Math.floor(bw / 160));
+      for (let y = y0; y < y1; y++) {
+        let diff = 0, tot = 0;
+        for (let x = x0; x < x1; x += sx) {
+          const i = (y * W + x) * 4;
+          if (rgba[i + 3] < 20) continue;
+          tot++;
+          if (colorDist(rgba[i], rgba[i + 1], rgba[i + 2], bg.r, bg.g, bg.b) > 20) diff++;
+        }
+        rowHas[y - y0] = (tot && diff / tot > 0.01) ? 1 : 0;
+      }
+      const rows = findBands(rowHas, y0, y1, minGap, minSize);
+
+      // 2) Vertical projection (columns)
+      const colHas = new Uint8Array(bw);
+      const sy = Math.max(1, Math.floor(bh / 160));
+      for (let x = x0; x < x1; x++) {
+        let diff = 0, tot = 0;
+        for (let y = y0; y < y1; y += sy) {
+          const i = (y * W + x) * 4;
+          if (rgba[i + 3] < 20) continue;
+          tot++;
+          if (colorDist(rgba[i], rgba[i + 1], rgba[i + 2], bg.r, bg.g, bg.b) > 20) diff++;
+        }
+        colHas[x - x0] = (tot && diff / tot > 0.01) ? 1 : 0;
+      }
+      const cols = findBands(colHas, x0, x1, minGap, minSize);
+
+      // Prefer splitting into multiple rows or columns
+      const tryRows = rows.length >= 2;
+      const tryCols = cols.length >= 2;
+
+      if (tryRows || tryCols) {
+        // Choose axis with more bands (tie-break to vertical rows for natural web layout)
+        const useRows = tryRows && (!tryCols || rows.length >= cols.length);
+        const bands = useRows ? rows : cols;
+        const children = [];
+        for (const [b0, b1] of bands) {
+          const [cx0, cy0, cx1, cy1] = useRows
+            ? trimBox(rgba, W, x0, b0, x1, b1, bg)
+            : trimBox(rgba, W, b0, y0, b1, y1, bg);
+          if (cx1 - cx0 >= minSize && cy1 - cy0 >= minSize) {
+            children.push(split(cx0, cy0, cx1, cy1, depth + 1));
+          }
+        }
+        if (children.length >= 2) {
+          const gaps = [];
+          for (let i = 1; i < children.length; i++) {
+            const g = useRows
+              ? (children[i].y - (children[i - 1].y + children[i - 1].h))
+              : (children[i].x - (children[i - 1].x + children[i - 1].w));
+            if (g > 0) gaps.push(g);
+          }
+          const pt = Math.max(0, children[0].y - y0);
+          const pl = Math.max(0, children[0].x - x0);
+          const last = children[children.length - 1];
+          const pb = Math.max(0, y1 - (last.y + last.h));
+          const pr = Math.max(0, x1 - (last.x + last.w));
+          // Convert child coords to parent-relative
+          children.forEach(ch => { ch.x -= x0; ch.y -= y0; });
+          return {
+            type: 'FRAME',
+            name: depth === 0 ? 'Screenshot Layout' : (useRows ? 'Section' : 'Row'),
+            x: x0, y: y0, w: bw, h: bh,
+            layoutMode: useRows ? 'VERTICAL' : 'HORIZONTAL',
+            layoutWrap: 'NO_WRAP',
+            itemSpacing: Math.round(median(gaps) || minGap),
+            paddingTop: useRows ? Math.round(pt) : Math.round(Math.min(...children.map(c => c.y))),
+            paddingLeft: useRows ? Math.round(Math.min(...children.map(c => c.x))) : Math.round(pl),
+            paddingBottom: useRows ? Math.round(pb) : Math.max(0, Math.round(bh - Math.max(...children.map(c => c.y + c.h)))),
+            paddingRight: useRows ? Math.max(0, Math.round(bw - Math.max(...children.map(c => c.x + c.w)))) : Math.round(pr),
+            primaryAxisAlignItems: 'MIN',
+            counterAxisAlignItems: 'MIN',
+            sizingH: 'FIXED',
+            sizingV: 'FIXED',
+            clipsContent: false,
+            fills,
+            cornerRadii: [0, 0, 0, 0],
+            children
+          };
+        }
+      }
+
+      // Single tight inner content region? Recurse once if significant margin around it
+      const [tx0, ty0, tx1, ty1] = trimBox(rgba, W, x0, y0, x1, y1, bg);
+      const shrink = ((bw - (tx1 - tx0)) > minGap * 2) || ((bh - (ty1 - ty0)) > minGap * 2);
+      if (shrink && (tx1 - tx0) >= minSize * 2 && (ty1 - ty0) >= minSize * 2 && depth + 1 < maxDepth) {
+        const inner = split(tx0, ty0, tx1, ty1, depth + 1);
+        const padT = ty0 - y0, padL = tx0 - x0, padB = y1 - ty1, padR = x1 - tx1;
+        inner.x = padL; inner.y = padT;
+        return {
+          type: 'FRAME', name: `Card ${++idCounter}`,
+          x: x0, y: y0, w: bw, h: bh,
+          layoutMode: 'VERTICAL', layoutWrap: 'NO_WRAP', itemSpacing: 0,
+          paddingTop: Math.round(padT), paddingLeft: Math.round(padL),
+          paddingBottom: Math.round(padB), paddingRight: Math.round(padR),
+          primaryAxisAlignItems: 'MIN', counterAxisAlignItems: 'MIN',
+          sizingH: 'FIXED', sizingV: 'HUG', clipsContent: false,
+          fills, cornerRadii: [depth > 0 ? 8 : 0, depth > 0 ? 8 : 0, depth > 0 ? 8 : 0, depth > 0 ? 8 : 0],
+          children: [inner]
+        };
+      }
+
+      // Leaf image region
+      const dens = regionVariance(rgba, W, x0, y0, x1, y1, bg);
+      return {
+        type: 'RECTANGLE',
+        name: dens > 0.08 ? `Image ${++idCounter}` : `Block ${++idCounter}`,
+        x: x0, y: y0, w: Math.max(1, bw), h: Math.max(1, bh),
+        crop: dens > 0.03 ? { x: x0, y: y0, w: Math.max(1, bw), h: Math.max(1, bh) } : null,
+        fills, cornerRadii: [0, 0, 0, 0], layoutPositioning: 'AUTO'
+      };
+    }
+
+    const root = split(0, 0, W, H, 0);
+    return {
+      format: 'pixellens-figma',
+      version: 2,
+      title: opts.title || 'Image Auto Layout',
+      width: W,
+      height: H,
+      root
+    };
+  }
+
+  // Browser helper: decodes screenshot, segments via XY-Cut, embeds cropped high-res fills
+  async function imageToLayoutJson(dataUrl, title = 'Image Auto Layout') {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const origW = img.naturalWidth, origH = img.naturalHeight;
+    const scale = Math.min(1, 900 / Math.max(origW, origH));
+    const aw = Math.max(16, Math.round(origW * scale));
+    const ah = Math.max(16, Math.round(origH * scale));
+    const c = document.createElement('canvas');
+    c.width = aw; c.height = ah;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, aw, ah);
+    const rgba = ctx.getImageData(0, 0, aw, ah).data;
+
+    const layout = segmentRgba(rgba, aw, ah, { title });
+    const sx = origW / aw, sy = origH / ah;
+
+    // Rescale coordinates back to original resolution & embed cropped PNG fills
+    const cropCanvas = document.createElement('canvas');
+    const cropCtx = cropCanvas.getContext('2d');
+    function hydrate(node) {
+      node.x = Math.round(node.x * sx);
+      node.y = Math.round(node.y * sy);
+      node.w = Math.max(1, Math.round(node.w * sx));
+      node.h = Math.max(1, Math.round(node.h * sy));
+      if (node.type === 'FRAME') {
+        node.itemSpacing = Math.round((node.itemSpacing || 0) * (node.layoutMode === 'HORIZONTAL' ? sx : sy));
+        node.paddingTop = Math.round((node.paddingTop || 0) * sy);
+        node.paddingBottom = Math.round((node.paddingBottom || 0) * sy);
+        node.paddingLeft = Math.round((node.paddingLeft || 0) * sx);
+        node.paddingRight = Math.round((node.paddingRight || 0) * sx);
+      }
+      if (node.crop) {
+        const cx = Math.max(0, Math.round(node.crop.x * sx));
+        const cy = Math.max(0, Math.round(node.crop.y * sy));
+        const cw = Math.min(origW - cx, Math.max(1, Math.round(node.crop.w * sx)));
+        const ch = Math.min(origH - cy, Math.max(1, Math.round(node.crop.h * sy)));
+        // Cap individual crop to Figma's 4000px max side cleanly
+        const cs = Math.min(1, 3800 / Math.max(cw, ch));
+        cropCanvas.width = Math.max(1, Math.round(cw * cs));
+        cropCanvas.height = Math.max(1, Math.round(ch * cs));
+        cropCtx.drawImage(img, cx, cy, cw, ch, 0, 0, cropCanvas.width, cropCanvas.height);
+        node.fills = [{ type: 'IMAGE', dataUrl: cropCanvas.toDataURL('image/png'), scaleMode: 'FILL' }];
+        delete node.crop;
+      }
+      if (Array.isArray(node.children)) node.children.forEach(hydrate);
+    }
+    hydrate(layout.root);
+    layout.width = origW;
+    layout.height = origH;
+    return layout;
+  }
+
+  // Optional BYO Vision AI converter (local Ollama, or user's own Gemini / OpenAI key)
+  function buildVisionPrompt(w, h, bandIdx, totalBands, strictRetry) {
+    const bandNote = totalBands > 1
+      ? `This image is horizontal slice ${bandIdx + 1} of ${totalBands} from a full-page website screenshot (${w}x${h} px). Reconstruct EVERY element visible inside THIS slice faithfully.`
+      : `Reconstruct EVERY element visible inside this ${w}x${h} px UI screenshot faithfully.`;
+    const retryNote = strictRetry
+      ? `\nCRITICAL RETRY: Your previous response returned almost no editable TEXT layers. Do NOT return a giant cropBox of the screenshot! Transcribe every visible headline, subtitle, nav link, paragraph, price, badge, FAQ item, and button label as real "type":"TEXT" nodes.`
+      : '';
+    return `${bandNote}
+Output ONLY a strict JSON object matching this exact schema (NO markdown fences, NO commentary, pure JSON only):
+{"format":"pixellens-figma","version":2,"title":"Screen","width":${w},"height":${h},"root":{"type":"FRAME","name":"Section ${bandIdx + 1}","x":0,"y":0,"w":${w},"h":${h},"layoutMode":"VERTICAL","itemSpacing":16,"paddingTop":24,"paddingRight":24,"paddingBottom":24,"paddingLeft":24,"primaryAxisAlignItems":"MIN","counterAxisAlignItems":"MIN","fills":[{"type":"SOLID","color":{"r":1,"g":1,"b":1,"a":1}}],"children":[...]}}
+
+Strict reconstruction rules:
+1. Root "w" MUST be ${w} and "h" MUST be ${h}. Match every element's real pixel width, height, padding, gap, alignment, background color/gradient, border, and corner radius. ALWAYS preserve the ACTUAL background color of the UI (dark, colored, or gradient) — do NOT default to white!
+2. Every heading, paragraph, nav item, label, price, bullet, FAQ question, and button text MUST be an editable "type":"TEXT" node:
+   {"type":"TEXT","name":"Headline","x":0,"y":0,"w":600,"h":48,"characters":"Exact visible text","fontFamily":"Inter","fontSize":40,"fontWeight":700,"lineHeight":48,"textAlignHorizontal":"LEFT","wrapMode":"HEIGHT","color":{"r":0.06,"g":0.09,"b":0.16,"a":1}}
+   (fontWeight: 400/500/600/700/800; color RGB values MUST be floats 0..1; textAlignHorizontal: "LEFT"|"CENTER"|"RIGHT").
+3. Every navbar, section, card, pricing tier, accordion row, button, pill, input, and divider MUST be a "type":"FRAME" with layoutMode "HORIZONTAL" | "VERTICAL" | "NONE", realistic itemSpacing, paddingTop/Right/Bottom/Left, fills, optional strokes [{"color":{"r":0,"g":0,"b":0,"a":0.1},"weights":[1,1,1,1]}], and cornerRadii [tl,tr,br,bl].
+4. Use "type":"RECTANGLE" with "cropBox":{"x":0..1,"y":0..1,"w":0..1,"h":0..1} (normalized 0..1 relative to THIS ${w}x${h} slice, strictly 0 <= x+w <= 1 and 0 <= y+h <= 1) ONLY for real photographs, user avatars, brand icons, or complex artwork. Crop TIGHTLY to the photo/avatar bounds — never include neighboring text, headers, or footers inside a cropBox!
+5. Emit each visible card, heading, or paragraph EXACTLY ONCE — do NOT duplicate cards. Ignore any browser scrollbar on the right edge. Give single-line labels, prices, buttons, and footer headings generous width so words never wrap mid-word.${retryNote}`;
+  }
+
+  // Find clean flat horizontal cut rows so tall full-page screenshots slice cleanly between sections
+  function computeBandCuts(img, targetBandH) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    if (H <= Math.round(W * 1.45)) return [[0, H]];
+    const probeW = Math.min(320, W);
+    const scale = probeW / W;
+    const probeH = Math.max(1, Math.round(H * scale));
+    const c = document.createElement('canvas');
+    c.width = probeW; c.height = probeH;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, probeW, probeH);
+    const rgba = ctx.getImageData(0, 0, probeW, probeH).data;
+
+    const rowEnergy = new Float32Array(probeH);
+    for (let y = 0; y < probeH; y++) {
+      let sum = 0;
+      const base = y * probeW * 4;
+      for (let x = 2; x < probeW - 14; x += 2) {
+        const i = base + x * 4, j = base + (x + 2) * 4;
+        sum += Math.abs(rgba[i] - rgba[j]) + Math.abs(rgba[i + 1] - rgba[j + 1]) + Math.abs(rgba[i + 2] - rgba[j + 2]);
+      }
+      rowEnergy[y] = sum;
+    }
+
+    const cuts = [0];
+    const searchRad = Math.round(220 * scale);
+    let y = targetBandH;
+    while (y < H - Math.round(targetBandH * 0.45)) {
+      const py = Math.round(y * scale);
+      const lo = Math.max(Math.round((cuts[cuts.length - 1] + 450) * scale), py - searchRad);
+      const hi = Math.min(probeH - Math.round(250 * scale), py + searchRad);
+      let bestPy = py, bestE = Infinity;
+      for (let k = lo; k <= hi; k++) {
+        // Average 3 adjacent rows for a true gutter instead of a 1px gap
+        const e = (rowEnergy[Math.max(0, k - 1)] + rowEnergy[k] + rowEnergy[Math.min(probeH - 1, k + 1)]) / 3;
+        if (e < bestE) { bestE = e; bestPy = k; }
+      }
+      const cutY = Math.round(bestPy / scale);
+      if (cutY <= cuts[cuts.length - 1] + 300) break;
+      cuts.push(cutY);
+      y = cutY + targetBandH;
+    }
+    cuts.push(H);
+    const bands = [];
+    for (let i = 0; i < cuts.length - 1; i++) bands.push([cuts[i], cuts[i + 1]]);
+    return bands;
+  }
+
+  function countNodeKinds(node, out = { frames: 0, texts: 0, crops: 0, maxCropAreaRatio: 0 }, totalArea = 1) {
+    if (!node) return out;
+    if (node.type === 'TEXT') out.texts++;
+    else if (node.type === 'FRAME') out.frames++;
+    if (node.cropBox) {
+      out.crops++;
+      const b = node.cropBox;
+      const ar = (b.w > 1 || b.h > 1) ? ((b.w * b.h) / Math.max(1, totalArea)) : (b.w * b.h);
+      if (ar > out.maxCropAreaRatio) out.maxCropAreaRatio = ar;
+    }
+    if (Array.isArray(node.children)) node.children.forEach(ch => countNodeKinds(ch, out, totalArea));
+    return out;
+  }
+
+  function rescaleNodeTree(node, sx, sy) {
+    if (!node || (Math.abs(sx - 1) < 0.02 && Math.abs(sy - 1) < 0.02)) return;
+    if (typeof node.x === 'number') node.x = Math.round(node.x * sx);
+    if (typeof node.y === 'number') node.y = Math.round(node.y * sy);
+    if (typeof node.w === 'number') node.w = Math.max(1, Math.round(node.w * sx));
+    if (typeof node.h === 'number') node.h = Math.max(1, Math.round(node.h * sy));
+    if (node.type === 'FRAME') {
+      if (typeof node.paddingTop === 'number') node.paddingTop = Math.round(node.paddingTop * sy);
+      if (typeof node.paddingBottom === 'number') node.paddingBottom = Math.round(node.paddingBottom * sy);
+      if (typeof node.paddingLeft === 'number') node.paddingLeft = Math.round(node.paddingLeft * sx);
+      if (typeof node.paddingRight === 'number') node.paddingRight = Math.round(node.paddingRight * sx);
+      if (typeof node.itemSpacing === 'number') node.itemSpacing = Math.round(node.itemSpacing * (node.layoutMode === 'HORIZONTAL' ? sx : sy));
+    }
+    if (node.type === 'TEXT' && typeof node.fontSize === 'number') {
+      node.fontSize = Math.max(8, Math.round(node.fontSize * sy));
+      if (typeof node.lineHeight === 'number') node.lineHeight = Math.round(node.lineHeight * sy);
+    }
+    if (Array.isArray(node.children)) node.children.forEach(ch => rescaleNodeTree(ch, sx, sy));
+  }
+
+  // Robust LLM JSON parser: repairs trailing commas, raw newlines/control chars,
+  // unclosed strings, and truncated trailing objects so one syntax glitch never loses a conversion.
+  function safeParseVisionJson(rawText) {
+    const cleaned = String(rawText || '').replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
+    if (!cleaned) throw new Error('Vision model returned an empty response.');
+    const start = cleaned.indexOf('{');
+    if (start < 0) throw new Error('Vision model did not return JSON.');
+    let src = cleaned.slice(start);
+    const tryParse = s => { try { return JSON.parse(s); } catch (_) { return null; } };
+
+    // 1. Direct parse
+    let parsed = tryParse(src);
+    if (parsed) return parsed;
+
+    // 2. Trim anything after last '}' and clean common LLM mistakes
+    const lastBrace = src.lastIndexOf('}');
+    const sanitize = s => {
+      let out = '', inStr = false, esc = false;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i], code = s.charCodeAt(i);
+        if (inStr) {
+          if (esc) { out += ch; esc = false; continue; }
+          if (ch === '\\') { out += ch; esc = true; continue; }
+          if (ch === '"') { out += ch; inStr = false; continue; }
+          if (code === 10) { out += '\\n'; continue; }
+          if (code === 13) { out += '\\r'; continue; }
+          if (code === 9) { out += '\\t'; continue; }
+          if (code < 32) continue;
+          out += ch;
+        } else {
+          if (ch === '"') { out += ch; inStr = true; continue; }
+          out += ch;
+        }
+      }
+      return out.replace(/,\s*([}\]])/g, '$1');
+    };
+
+    const sane = sanitize(src);
+    parsed = tryParse(sane);
+    if (parsed) return parsed;
+    if (lastBrace > 0) {
+      parsed = tryParse(sanitize(src.slice(0, lastBrace + 1)));
+      if (parsed) return parsed;
+    }
+
+    // 3. Auto-close truncated JSON tail: walk valid prefix stack and close open brackets/braces
+    const stack = [];
+    let inStr = false, esc = false;
+    let lastCompleteIdx = -1;
+    for (let i = 0; i < sane.length; i++) {
+      const ch = sane[i];
+      if (inStr) {
+        if (esc) { esc = false; continue; }
+        if (ch === '\\') { esc = true; continue; }
+        if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{' || ch === '[') { stack.push(ch); continue; }
+      if (ch === '}' || ch === ']') {
+        if ((ch === '}' && stack[stack.length - 1] === '{') || (ch === ']' && stack[stack.length - 1] === '[')) {
+          stack.pop();
+          lastCompleteIdx = i;
+        }
+      }
+    }
+    if (lastCompleteIdx > 0) {
+      let prefix = sane.slice(0, lastCompleteIdx + 1).replace(/,\s*$/, '');
+      const rem = [];
+      let is2 = false, e2 = false;
+      for (let i = 0; i < prefix.length; i++) {
+        const ch = prefix[i];
+        if (is2) { if (e2) e2 = false; else if (ch === '\\') e2 = true; else if (ch === '"') is2 = false; continue; }
+        if (ch === '"') is2 = true;
+        else if (ch === '{') rem.push('}');
+        else if (ch === '[') rem.push(']');
+        else if ((ch === '}' || ch === ']') && rem.length) rem.pop();
+      }
+      parsed = tryParse((prefix + rem.reverse().join('')).replace(/,\s*([}\]])/g, '$1'));
+      if (parsed) return parsed;
+    }
+
+    throw new Error('Vision model returned malformed JSON — retrying smaller/simpler slice.');
+  }
+
+  async function callVisionApi(bandDataUrl, prompt, opts) {
+    const provider = opts.provider || 'ollama';
+    const b64 = String(bandDataUrl).split(',')[1] || '';
+    const mime = (String(bandDataUrl).match(/^data:([^;]+)/) || [])[1] || 'image/jpeg';
+    const timeoutMs = opts.timeoutMs || 65000;
+    const withTimeout = async (url, init) => {
+      const ctrl = new AbortController();
+      const onExtAbort = () => ctrl.abort();
+      if (opts.signal) {
+        if (opts.signal.aborted) throw new Error('Cancelled.');
+        opts.signal.addEventListener('abort', onExtAbort, { once: true });
+      }
+      const t = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...init, signal: ctrl.signal });
+      } catch (err) {
+        if (opts.signal && opts.signal.aborted) throw new Error('Cancelled.');
+        if (err && err.name === 'AbortError') throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+        throw err;
+      } finally {
+        clearTimeout(t);
+        if (opts.signal) opts.signal.removeEventListener('abort', onExtAbort);
+      }
+    };
+    let text = '';
+
+    if (provider === 'ollama') {
+      const base = String(opts.ollamaUrl || 'http://localhost:11434').replace('://127.0.0.1', '://localhost').replace(/\/+$/, '');
+      const res = await withTimeout(`${base}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: opts.model || 'llama3.2-vision',
+          stream: false,
+          format: 'json',
+          messages: [{ role: 'user', content: prompt, images: [b64] }]
+        })
+      });
+      if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
+      const j = await res.json();
+      text = j && j.message ? j.message.content : '';
+    } else if (provider === 'gemini') {
+      if (!opts.apiKey) throw new Error('Enter your Gemini API key first.');
+      const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
+      const primary = opts.model || 'gemini-3.5-flash-lite';
+      const fallbackPool = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
+      const modelQueue = [primary, ...fallbackPool.filter(m => m !== primary)];
+      let lastErr = null;
+      for (let mi = 0; mi < modelQueue.length; mi++) {
+        const model = modelQueue[mi];
+        let useThinking = true;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const genCfg = { responseMimeType: 'application/json', maxOutputTokens: 32768 };
+          if (useThinking && /gemini-3/i.test(model)) {
+            genCfg.thinkingConfig = { thinkingLevel: /flash-lite/i.test(model) ? 'MINIMAL' : 'LOW' };
+          }
+          let res;
+          try {
+            res = await withTimeout(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(opts.apiKey)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: b64 } }] }],
+                generationConfig: genCfg
+              })
+            });
+          } catch (netErr) {
+            if (opts.signal && opts.signal.aborted) throw netErr;
+            lastErr = netErr;
+            if (attempt === 0) { onProgress(`${model} timed out — switching to faster model…`); break; }
+            break;
+          }
+          const j = await res.json().catch(() => ({}));
+          if (res.ok) {
+            const cand = j?.candidates?.[0];
+            text = cand?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') || '';
+            lastErr = null;
+            break;
+          }
+          const msg = j?.error?.message || res.statusText;
+          // If the model doesn't support thinkingConfig, retry cleanly without it once
+          if (res.status === 400 && /thinking/i.test(msg) && useThinking) {
+            useThinking = false;
+            attempt--;
+            continue;
+          }
+          lastErr = new Error(`Gemini HTTP ${res.status} (${model}): ${msg}`);
+          const retryable = res.status === 503 || res.status === 429 || res.status === 500;
+          if (!retryable && res.status !== 404) throw lastErr;
+          if (retryable && attempt === 0) {
+            const waitMs = res.status === 429 ? 2500 : 1200;
+            onProgress(`${model} busy (${res.status}) — retrying in ${(waitMs / 1000).toFixed(1)}s…`);
+            await new Promise(r => setTimeout(r, waitMs));
+            continue;
+          }
+          if (mi < modelQueue.length - 1) {
+            onProgress(`${model} unavailable (${res.status}) — switching to ${modelQueue[mi + 1]}…`);
+          }
+          break;
+        }
+        if (!lastErr && text) break;
+      }
+      if (lastErr) throw lastErr;
+    } else if (provider === 'openai') {
+      if (!opts.apiKey) throw new Error('Enter your OpenAI API key first.');
+      const model = opts.model || 'gpt-4.1-mini';
+      const res = await withTimeout('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey}` },
+        body: JSON.stringify({
+          model,
+          max_completion_tokens: /gpt-5/i.test(model) ? 32768 : 16384,
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: bandDataUrl } }] }]
+        })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`OpenAI HTTP ${res.status}: ${j?.error?.message || res.statusText}`);
+      const choice = j?.choices?.[0];
+      text = choice?.message?.content || '';
+    } else {
+      throw new Error(`Unknown provider: ${provider}`);
+    }
+
+    const layout = safeParseVisionJson(text);
+    if (!layout || !layout.root) throw new Error('Vision model returned invalid layout JSON.');
+    return layout;
+  }
+
+  async function visionToLayoutJson(dataUrl, opts) {
+    const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+    const origW = img.naturalWidth, origH = img.naturalHeight;
+
+    // Balanced slices: ~2200px for 1920px desktop, ~950px for 390px mobile so cards aren't duplicated
+    const targetBandH = origW <= 600
+      ? Math.max(850, Math.min(1100, Math.round(origW * 2.4)))
+      : Math.min(2200, Math.max(1100, Math.round(origW * 1.15)));
+    const bands = computeBandCuts(img, targetBandH);
+    const bandCv = document.createElement('canvas');
+    const bandCtx = bandCv.getContext('2d');
+    const cropCv = document.createElement('canvas');
+    const cropCtx = cropCv.getContext('2d');
+    const sectionNodes = [];
+    let totalTexts = 0, totalFrames = 0, totalImages = 0, fallbackBands = 0;
+
+    for (let bi = 0; bi < bands.length; bi++) {
+      if (opts.signal && opts.signal.aborted) throw new Error('Cancelled.');
+      const [y0, y1] = bands[bi];
+      const bh = Math.max(1, y1 - y0);
+      // Fast crisp 1200px JPEG upload cuts latency & token bloat dramatically
+      const apiScale = Math.min(1, 1200 / origW);
+      bandCv.width = Math.max(1, Math.round(origW * apiScale));
+      bandCv.height = Math.max(1, Math.round(bh * apiScale));
+      bandCtx.drawImage(img, 0, y0, origW, bh, 0, 0, bandCv.width, bandCv.height);
+      const bandUrl = bandCv.toDataURL('image/jpeg', 0.80);
+
+      if (bands.length > 1) onProgress(`Section ${bi + 1}/${bands.length} · reconstructing…`, bi / bands.length);
+      else onProgress(`Reconstructing editable layers…`, 0.25);
+
+      let layout = null;
+      let stats = { frames: 0, texts: 0, crops: 0, maxCropAreaRatio: 0 };
+      try {
+        layout = await callVisionApi(bandUrl, buildVisionPrompt(origW, bh, bi, bands.length, false), opts);
+        stats = countNodeKinds(layout.root, undefined, origW * bh);
+        if (stats.texts === 0 && stats.maxCropAreaRatio >= 0.85) {
+          onProgress(`Section ${bi + 1}/${bands.length} · retrying for editable text…`, (bi + 0.4) / bands.length);
+          const retry = await callVisionApi(bandUrl, buildVisionPrompt(origW, bh, bi, bands.length, true), opts);
+          const rStats = countNodeKinds(retry.root, undefined, origW * bh);
+          if (rStats.texts > stats.texts || rStats.maxCropAreaRatio < stats.maxCropAreaRatio) {
+            layout = retry; stats = rStats;
+          }
+        }
+      } catch (bandErr) {
+        if (opts.signal && opts.signal.aborted) throw bandErr;
+        if (bands.length === 1) throw bandErr;
+        // Graceful fallback: keep the remaining reconstructed sections intact!
+        fallbackBands++;
+        onProgress(`Section ${bi + 1}/${bands.length} fell back to image (${bandErr.message})`, (bi + 1) / bands.length);
+        layout = { root: { type: 'RECTANGLE', name: `Section ${bi + 1} (image)`, x: 0, y: y0, w: origW, h: bh, cropBox: { x: 0, y: 0, w: 1, h: 1 } } };
+        stats = { frames: 0, texts: 0, crops: 1, maxCropAreaRatio: 1 };
+      }
+
+      // Rescale root coordinates if the model returned normalized or different coordinate dimensions
+      const root = layout.root;
+      if (root.w > 0 && root.h > 0 && (Math.abs(root.w - origW) > origW * 0.08 || Math.abs(root.h - bh) > bh * 0.08)) {
+        rescaleNodeTree(root, origW / root.w, bh / root.h);
+      }
+      root.x = 0; root.y = y0; root.w = origW; root.h = bh;
+      // Let reconstructed VERTICAL Auto Layout sections hug their actual rendered text height
+      // so wrapped text pushes siblings down cleanly instead of overlapping cards below.
+      const markHug = n => {
+        if (!n || n.type !== 'FRAME') return;
+        const lm = String(n.layoutMode || '').toUpperCase();
+        if (lm === 'VERTICAL' && Array.isArray(n.children) && n.children.length > 0 && !n.clipsContent) {
+          n.sizingV = 'HUG';
+        }
+        if (Array.isArray(n.children)) n.children.forEach(markHug);
+      };
+      markHug(root);
+      if (bands.length > 1) root.name = `Section ${bi + 1}`;
+
+      // Slice real cropBox photos from the FULL-RESOLUTION band inside original img!
+      function fillBandCrops(node) {
+        if (node.cropBox) {
+          const b = node.cropBox;
+          const isPx = b.x > 1 || b.y > 1 || b.w > 1 || b.h > 1;
+          const bx = isPx ? b.x : b.x * origW;
+          const by = isPx ? b.y : b.y * bh;
+          const bw = isPx ? b.w : b.w * origW;
+          const bh2 = isPx ? b.h : b.h * bh;
+          const x = Math.max(0, Math.min(origW - 1, Math.round(bx)));
+          const y = Math.max(0, Math.min(bh - 1, Math.round(by)));
+          const w = Math.min(origW - x, Math.max(1, Math.round(bw)));
+          const h = Math.min(bh - y, Math.max(1, Math.round(bh2)));
+          const cs = Math.min(1, 3800 / Math.max(w, h));
+          cropCv.width = Math.max(1, Math.round(w * cs));
+          cropCv.height = Math.max(1, Math.round(h * cs));
+          cropCtx.drawImage(img, x, y0 + y, w, h, 0, 0, cropCv.width, cropCv.height);
+          node.fills = [{ type: 'IMAGE', dataUrl: cropCv.toDataURL('image/png'), scaleMode: 'FILL' }];
+          delete node.cropBox;
+        }
+        if (Array.isArray(node.children)) node.children.forEach(fillBandCrops);
+      }
+      fillBandCrops(root);
+      totalTexts += stats.texts;
+      totalFrames += stats.frames;
+      totalImages += stats.crops;
+      sectionNodes.push(root);
+
+      if (bi < bands.length - 1) await new Promise(r => setTimeout(r, 600));
+    }
+
+    const finalRoot = sectionNodes.length === 1
+      ? sectionNodes[0]
+      : {
+          type: 'FRAME', name: opts.title || 'Full Page Design',
+          x: 0, y: 0, w: origW, h: origH,
+          layoutMode: 'VERTICAL', layoutWrap: 'NO_WRAP',
+          itemSpacing: 0, paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0,
+          primaryAxisAlignItems: 'MIN', counterAxisAlignItems: 'MIN',
+          sizingH: 'FIXED', sizingV: 'HUG', clipsContent: false,
+          fills: sectionNodes[0].fills && sectionNodes[0].fills.length ? sectionNodes[0].fills : [{ type: 'SOLID', color: { r: 1, g: 1, b: 1, a: 1 } }],
+          children: sectionNodes
+        };
+
+    return {
+      format: 'pixellens-figma',
+      version: 2,
+      title: opts.title || 'Screenshot Design',
+      width: origW,
+      height: origH,
+      stats: { bands: bands.length, texts: totalTexts, frames: totalFrames, images: totalImages, fallbackBands },
+      root: finalRoot
+    };
+  }
+
+  window.PLImageLayout = { segmentRgba, imageToLayoutJson, visionToLayoutJson, safeParseVisionJson, version: 2 };
+})();
+
+  </script>
+  <script>
+    const BRIDGE = 'http://localhost:4789';
+    const status = document.getElementById('status');
+    const progWrap = document.getElementById('progWrap');
+    const progFill = document.getElementById('progFill');
+    const setStatus = (t, c, pct) => {
+      status.textContent = t;
+      status.className = c || '';
+      if (typeof pct === 'number') {
+        progWrap.classList.add('show');
+        progFill.style.width = Math.max(4, Math.min(100, Math.round(pct * 100))) + '%';
+      } else if (c !== 'run') {
+        progWrap.classList.remove('show');
+        progFill.style.width = '0%';
+      }
+    };
+
+    // Tabs + matching sticky footer buttons
+    const syncFooter = id => {
+      document.getElementById('actionRowImage').style.display = id === 'image' ? 'flex' : 'none';
+      document.getElementById('actionRowUrl').style.display = id === 'url' ? 'flex' : 'none';
+    };
+    document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+      const id = b.dataset.tab;
+      document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
+      document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + id));
+      syncFooter(id);
+      if (id === 'url') checkBridge();
+    });
+
+    // Bridge status
+    const bridgeDot = document.getElementById('bridgeDot');
+    const bridgeTxt = document.getElementById('bridgeTxt');
+    async function checkBridge() {
+      try {
+        const r = await fetch(BRIDGE + '/health', { signal: AbortSignal.timeout(1200) });
+        const j = await r.json();
+        bridgeDot.classList.add('on');
+        bridgeTxt.textContent = j.hasQueued ? 'Queued!' : (j.headlessAvailable ? 'Bridge on' : 'Push ready');
+        return j;
+      } catch (_) {
+        bridgeDot.classList.remove('on');
+        bridgeTxt.textContent = 'Bridge off';
+        return null;
+      }
+    }
+    checkBridge();
+    document.getElementById('checkBridgeBtn').onclick = async () => {
+      const j = await checkBridge();
+      setStatus(j ? 'Local bridge connected.' : 'Bridge offline — run: node bridge\\server.js', j ? 'ok' : 'err');
+    };
+
+    // Helpers
+    function bytesToDataUrl(bytes, mime) {
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return 'data:' + mime + ';base64,' + btoa(bin);
+    }
+    function mimeFor(n) {
+      const l = n.toLowerCase();
+      if (l.endsWith('.png')) return 'image/png';
+      if (l.endsWith('.jpg') || l.endsWith('.jpeg')) return 'image/jpeg';
+      if (l.endsWith('.webp')) return 'image/webp';
+      return 'application/octet-stream';
+    }
+    async function unzipBytes(buf) {
+      const dv = new DataView(buf), u8 = new Uint8Array(buf);
+      let eocd = -1;
+      for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) {
+        if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+      }
+      if (eocd < 0) throw new Error('Invalid ZIP file.');
+      const count = dv.getUint16(eocd + 10, true);
+      let off = dv.getUint32(eocd + 16, true);
+      const dec = new TextDecoder(), files = [];
+      for (let i = 0; i < count; i++) {
+        if (dv.getUint32(off, true) !== 0x02014b50) break;
+        const method = dv.getUint16(off + 10, true);
+        const compSize = dv.getUint32(off + 20, true);
+        const nameLen = dv.getUint16(off + 28, true);
+        const extraLen = dv.getUint16(off + 30, true);
+        const commLen = dv.getUint16(off + 32, true);
+        const lfhOff = dv.getUint32(off + 42, true);
+        const name = dec.decode(u8.subarray(off + 46, off + 46 + nameLen));
+        off += 46 + nameLen + extraLen + commLen;
+        if (name.endsWith('/') || name.startsWith('__MACOSX/')) continue;
+        const dataStart = lfhOff + 30 + dv.getUint16(lfhOff + 26, true) + dv.getUint16(lfhOff + 28, true);
+        const raw = u8.subarray(dataStart, dataStart + compSize);
+        let content;
+        if (method === 0) content = new Uint8Array(raw);
+        else if (method === 8) content = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+        else continue;
+        files.push({ name, bytes: content });
+      }
+      return files;
+    }
+    async function imageToImportItem(dataUrl, name) {
+      const MAX_SIDE = 4000;
+      const img = new Image();
+      try { await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; }); }
+      catch (_) { return { kind: 'image', name, dataUrl }; }
+      const W = img.naturalWidth, H = img.naturalHeight;
+      if (W <= 4096 && H <= 4096) return { kind: 'image', name, dataUrl, width: W, height: H };
+      setStatus('Slicing large image (' + W + '×' + H + ')…', 'run', 0.4);
+      const tiles = []; let idx = 1;
+      for (let y = 0; y < H; y += MAX_SIDE) {
+        const th = Math.min(MAX_SIDE, H - y);
+        for (let x = 0; x < W; x += MAX_SIDE) {
+          const tw = Math.min(MAX_SIDE, W - x);
+          const c = document.createElement('canvas'); c.width = tw; c.height = th;
+          c.getContext('2d').drawImage(img, x, y, tw, th, 0, 0, tw, th);
+          tiles.push({ name: 'Slice ' + (idx++), x, y, w: tw, h: th, dataUrl: c.toDataURL('image/png') });
+        }
+      }
+      return { kind: 'tiled-image', name, width: W, height: H, tiles };
+    }
+    async function filesToItems(fileList) {
+      const items = [], dec = new TextDecoder();
+      const autoAL = document.getElementById('zipAutoAL') ? document.getElementById('zipAutoAL').checked : true;
+      for (const f of fileList) {
+        const low = f.name.toLowerCase();
+        if (low.endsWith('.zip')) {
+          setStatus('Unzipping ' + f.name + '…', 'run', 0.2);
+          const entries = await unzipBytes(await f.arrayBuffer());
+          const jsonEntries = [], svgEntries = [], imgEntries = [];
+          for (const e of entries) {
+            const el = e.name.toLowerCase();
+            if (el.endsWith('.json')) {
+              try {
+                const p = JSON.parse(dec.decode(e.bytes));
+                if (p && p.format === 'pixellens-figma' && p.root) jsonEntries.push({ name: e.name.replace(/\.pixellens\.json$|\.json$/i, ''), data: p });
+              } catch (_) {}
+            } else if (el.endsWith('.svg')) svgEntries.push({ name: e.name.replace(/\.svg$/i, ''), svg: dec.decode(e.bytes) });
+            else if (/\.(png|jpe?g|webp)$/.test(el)) imgEntries.push(e);
+          }
+          for (const je of jsonEntries) items.push({ kind: 'json', name: je.name, data: je.data });
+          for (const se of svgEntries) items.push({ kind: 'svg', name: se.name, svg: se.svg });
+          if (imgEntries.length && !(autoAL && jsonEntries.length > 0)) {
+            for (const ie of imgEntries) {
+              const url = bytesToDataUrl(ie.bytes, mimeFor(ie.name));
+              if (autoAL && window.PLImageLayout) {
+                setStatus('Auto-layouting ' + ie.name + '…', 'run', 0.5);
+                try {
+                  const layout = await window.PLImageLayout.imageToLayoutJson(url, ie.name.replace(/\.[^.]+$/, ''));
+                  items.push({ kind: 'json', name: ie.name.replace(/\.[^.]+$/, ''), data: layout });
+                  continue;
+                } catch (_) {}
+              }
+              items.push(await imageToImportItem(url, ie.name));
+            }
+          }
+        } else if (low.endsWith('.json')) {
+          const p = JSON.parse(await f.text());
+          if (p && p.format === 'pixellens-figma' && p.root) items.push({ kind: 'json', name: f.name.replace(/\.pixellens\.json$|\.json$/i, ''), data: p });
+          else throw new Error(f.name + ' is not a PixelLens JSON file.');
+        } else if (low.endsWith('.svg')) items.push({ kind: 'svg', name: f.name.replace(/\.svg$/i, ''), svg: await f.text() });
+        else if (/\.(png|jpe?g|webp)$/.test(low)) {
+          const url = bytesToDataUrl(new Uint8Array(await f.arrayBuffer()), f.type || mimeFor(f.name));
+          if (autoAL && window.PLImageLayout) {
+            setStatus('Auto-layouting ' + f.name + '…', 'run', 0.5);
+            try {
+              const layout = await window.PLImageLayout.imageToLayoutJson(url, f.name.replace(/\.[^.]+$/, ''));
+              items.push({ kind: 'json', name: f.name.replace(/\.[^.]+$/, ''), data: layout });
+              continue;
+            } catch (_) {}
+          }
+          items.push(await imageToImportItem(url, f.name));
+        }
+      }
+      return items;
+    }
+
+    // Tab 1: Import
+    const input = document.getElementById('input');
+    const fileEl = document.getElementById('file');
+    const drop = document.getElementById('drop');
+    async function handleFiles(fl) {
+      if (!fl || !fl.length) return;
+      try {
+        const items = await filesToItems([...fl]);
+        if (!items.length) { setStatus('No importable files found.', 'err'); return; }
+        setStatus('Importing ' + items.length + ' item(s)…', 'run', 0.85);
+        parent.postMessage({ pluginMessage: { type: 'IMPORT_BATCH', items } }, '*');
+      } catch (err) { setStatus(err.message || 'Read error', 'err'); }
+    }
+    drop.onclick = () => fileEl.click();
+    document.getElementById('fileBtn').onclick = () => fileEl.click();
+    fileEl.onchange = () => { handleFiles(fileEl.files); fileEl.value = ''; };
+    ['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', e => handleFiles(e.dataTransfer && e.dataTransfer.files));
+    document.getElementById('pasteBtn').onclick = async () => {
+      try { input.value = await navigator.clipboard.readText(); setStatus('Pasted from clipboard.', 'ok'); }
+      catch (_) { input.focus(); setStatus('Press Ctrl+V inside the box.', 'err'); }
+    };
+    document.getElementById('pullBtn').onclick = async () => {
+      try {
+        setStatus('Pulling from Chrome bridge…', 'run', 0.5);
+        const r = await fetch(BRIDGE + '/pull');
+        const j = await r.json();
+        if (!j.data) { setStatus('Nothing queued yet — click Push in Chrome first.', 'err'); return; }
+        parent.postMessage({ pluginMessage: { type: 'IMPORT_BATCH', items: [{ kind: 'json', name: j.data.title, data: j.data }] } }, '*');
+      } catch (_) { setStatus('Bridge offline — run: node bridge\\server.js', 'err'); }
+    };
+    document.getElementById('import').onclick = () => {
+      const raw = input.value.trim();
+      if (!raw) { setStatus('Paste JSON / <svg> or drop a file first.', 'err'); return; }
+      if (/^<\?xml|^<svg\b/i.test(raw)) {
+        parent.postMessage({ pluginMessage: { type: 'IMPORT_BATCH', items: [{ kind: 'svg', name: 'Pasted SVG', svg: raw }] } }, '*');
+        return;
+      }
+      try {
+        const d = JSON.parse(raw);
+        if (!d || d.format !== 'pixellens-figma' || !d.root) throw new Error('Expected pixellens-figma JSON');
+        setStatus('Building native Auto Layout…', 'run', 0.7);
+        parent.postMessage({ pluginMessage: { type: 'IMPORT_BATCH', items: [{ kind: 'json', name: d.title, data: d }] } }, '*');
+      } catch (e) { setStatus(e.message, 'err'); }
+    };
+
+    // Tab 2: Image -> Auto Layout
+    let loadedImgUrl = null, loadedImgName = 'Screenshot', activeAbort = null, elapsedTimer = null;
+    const imgDrop = document.getElementById('imgDrop');
+    const imgFile = document.getElementById('imgFile');
+    const fileCard = document.getElementById('fileCard');
+    const imgPrev = document.getElementById('imgPrev');
+    const fileNameEl = document.getElementById('fileName');
+    const fileDimEl = document.getElementById('fileDim');
+    const alMode = document.getElementById('alMode');
+    const alHint = document.getElementById('alHint');
+    const aiOpts = document.getElementById('aiOpts');
+    const aiModelSelect = document.getElementById('aiModelSelect');
+    const aiModelCustom = document.getElementById('aiModelCustom');
+    const refreshModelsBtn = document.getElementById('refreshModelsBtn');
+    const aiUrl = document.getElementById('aiUrl');
+    const aiKey = document.getElementById('aiKey');
+    const convertBtn = document.getElementById('convertBtn');
+    const cancelBtn = document.getElementById('cancelBtn');
+
+    const MODEL_PRESETS = {
+      gemini: [
+        ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite (Recommended · Fast)'],
+        ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite (Fastest · Light)'],
+        ['gemini-3.8-flash', 'gemini-3.8-flash (Complex UIs · Slower)'],
+        ['gemini-3.1-pro-preview', 'gemini-3.1-pro-preview (Pro reasoning)']
+      ],
+      openai: [
+        ['gpt-4.1-mini', 'gpt-4.1-mini (Recommended · Fast)'],
+        ['gpt-4.1', 'gpt-4.1 (Higher accuracy)'],
+        ['gpt-5', 'gpt-5 (Max detail · Slower)'],
+        ['gpt-4o-mini', 'gpt-4o-mini (Legacy)']
+      ],
+      ollama: [
+        ['llama3.2-vision', 'llama3.2-vision (Recommended)'],
+        ['qwen2.5vl:7b', 'qwen2.5vl:7b (Strong UI OCR)'],
+        ['gemma3:12b', 'gemma3:12b (Multimodal)']
+      ]
+    };
+    const savedModels = {};
+    const populateModelSelect = (provider, preferred, liveList) => {
+      const list = liveList && liveList.length ? liveList : (MODEL_PRESETS[provider] || []);
+      aiModelSelect.innerHTML = '';
+      for (const [val, label] of list) {
+        const opt = document.createElement('option');
+        opt.value = val; opt.textContent = label;
+        aiModelSelect.appendChild(opt);
+      }
+      const customOpt = document.createElement('option');
+      customOpt.value = '__custom__'; customOpt.textContent = 'Custom model…';
+      aiModelSelect.appendChild(customOpt);
+      const pick = (provider === 'gemini' && preferred === 'gemini-2.5-flash') ? 'gemini-3.5-flash-lite' : preferred;
+      if (pick && list.some(([v]) => v === pick)) {
+        aiModelSelect.value = pick; aiModelCustom.style.display = 'none';
+      } else if (pick) {
+        aiModelSelect.value = '__custom__'; aiModelCustom.value = pick; aiModelCustom.style.display = 'block';
+      } else if (list.length) {
+        aiModelSelect.value = list[0][0]; aiModelCustom.style.display = 'none';
+      }
+    };
+    const selectedModel = () => aiModelSelect.value === '__custom__' ? aiModelCustom.value.trim() : aiModelSelect.value;
+    aiModelSelect.onchange = () => {
+      const isCustom = aiModelSelect.value === '__custom__';
+      aiModelCustom.style.display = isCustom ? 'block' : 'none';
+      if (isCustom) aiModelCustom.focus();
+      savedModels[alMode.value] = selectedModel();
+    };
+    refreshModelsBtn.onclick = async () => {
+      const key = aiKey.value.trim();
+      if (!key) { setStatus('Enter your Gemini API key first.', 'err'); return; }
+      refreshModelsBtn.disabled = true;
+      setStatus('Loading live Gemini models…', 'run', 0.3);
+      try {
+        const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?key=' + encodeURIComponent(key));
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j?.error?.message || ('HTTP ' + r.status));
+        const valid = (j.models || [])
+          .filter(x => (x.supportedGenerationMethods || []).includes('generateContent') && /gemini/i.test(x.name || '') && !/embedding|imagen|veo|tts|audio/i.test(x.name || ''))
+          .map(x => String(x.name).replace(/^models\//, ''));
+        if (!valid.length) throw new Error('No Gemini vision models found on this key.');
+        const prefOrder = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-pro-preview'];
+        valid.sort((a, b) => {
+          const ia = prefOrder.indexOf(a), ib = prefOrder.indexOf(b);
+          if (ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+          return b.localeCompare(a);
+        });
+        const items = valid.map((id, i) => [id, i === 0 ? id + ' (Recommended)' : id]);
+        populateModelSelect('gemini', savedModels.gemini || items[0][0], items);
+        setStatus('Loaded ' + items.length + ' Gemini model(s).', 'ok');
+      } catch (err) {
+        setStatus('Model list failed: ' + err.message, 'err');
+      } finally { refreshModelsBtn.disabled = false; }
+    };
+    const syncAiMode = () => {
+      const m = alMode.value;
+      aiOpts.style.display = m === 'offline' ? 'none' : 'flex';
+      document.getElementById('aiUrlWrap').style.display = m === 'ollama' ? 'flex' : 'none';
+      document.getElementById('aiKeyWrap').style.display = (m === 'gemini' || m === 'openai') ? 'flex' : 'none';
+      refreshModelsBtn.style.display = m === 'gemini' ? 'inline-flex' : 'none';
+      alHint.textContent = m === 'offline'
+        ? 'Builds nested Auto Layout frames & cropped image slices offline (< 1s). No OCR — pick Gemini, OpenAI, or Ollama for editable text.'
+        : 'Uses fast low-thinking mode, 65s timeout, JSON auto-repair, and fallback. Tall screenshots slice cleanly into sections.';
+      if (m !== 'offline') populateModelSelect(m, savedModels[m]);
+    };
+    alMode.onchange = syncAiMode;
+    syncAiMode();
+
+    const setImgFile = f => {
+      if (!f) return;
+      loadedImgName = f.name.replace(/\.[^.]+$/, '');
+      const r = new FileReader();
+      r.onload = () => {
+        loadedImgUrl = r.result;
+        imgPrev.src = loadedImgUrl;
+        fileNameEl.textContent = f.name;
+        fileCard.classList.add('show');
+        imgDrop.style.display = 'none';
+        const probe = new Image();
+        probe.onload = () => {
+          const targetH = Math.min(2200, Math.max(1100, Math.round(probe.naturalWidth * 1.15)));
+          const est = probe.naturalHeight > Math.round(probe.naturalWidth * 1.45) ? Math.max(2, Math.round(probe.naturalHeight / targetH)) : 1;
+          fileDimEl.textContent = probe.naturalWidth + ' × ' + probe.naturalHeight + ' px' + (est > 1 ? ' · ~' + est + ' sections' : '');
+        };
+        probe.src = loadedImgUrl;
+        setStatus('Loaded ' + f.name, 'ok');
+      };
+      r.readAsDataURL(f);
+    };
+    document.getElementById('clearImgBtn').onclick = () => {
+      loadedImgUrl = null; imgFile.value = '';
+      fileCard.classList.remove('show');
+      imgDrop.style.display = 'flex';
+      setStatus('Ready.');
+    };
+    imgDrop.onclick = () => imgFile.click();
+    imgFile.onchange = () => setImgFile(imgFile.files && imgFile.files[0]);
+    ['dragenter','dragover'].forEach(ev => imgDrop.addEventListener(ev, e => { e.preventDefault(); imgDrop.classList.add('over'); }));
+    ['dragleave','drop'].forEach(ev => imgDrop.addEventListener(ev, e => { e.preventDefault(); imgDrop.classList.remove('over'); }));
+    imgDrop.addEventListener('drop', e => setImgFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]));
+
+    cancelBtn.onclick = () => { if (activeAbort) activeAbort.abort(); };
+    convertBtn.onclick = async () => {
+      if (!loadedImgUrl) { setStatus('Drop or choose a screenshot first.', 'err'); return; }
+      convertBtn.disabled = true;
+      cancelBtn.style.display = 'inline-flex';
+      activeAbort = new AbortController();
+      const t0 = Date.now();
+      let lastMsg = 'Starting…', lastPct = 0.08;
+      const updateRunning = () => {
+        const secs = Math.round((Date.now() - t0) / 1000);
+        setStatus(lastMsg + (secs >= 2 ? ' (' + secs + 's)' : ''), 'run', lastPct);
+      };
+      elapsedTimer = setInterval(updateRunning, 1000);
+      const mode = alMode.value;
+      try {
+        let layout;
+        if (mode === 'offline') {
+          lastMsg = 'Segmenting image into Auto Layout…'; lastPct = 0.5; updateRunning();
+          layout = await window.PLImageLayout.imageToLayoutJson(loadedImgUrl, loadedImgName);
+        } else {
+          const model = selectedModel() || (MODEL_PRESETS[mode] && MODEL_PRESETS[mode][0][0]) || '';
+          if (!model) throw new Error('Select or enter a model ID.');
+          savedModels[mode] = model;
+          parent.postMessage({ pluginMessage: { type: 'SAVE_SETTINGS', data: { mode, model, url: aiUrl.value, key: aiKey.value } } }, '*');
+          lastMsg = 'Calling ' + model + '…'; updateRunning();
+          layout = await window.PLImageLayout.visionToLayoutJson(loadedImgUrl, {
+            provider: mode, model, ollamaUrl: aiUrl.value.trim(), apiKey: aiKey.value.trim(),
+            title: loadedImgName,
+            signal: activeAbort.signal,
+            onProgress: (msg, pct) => {
+              lastMsg = msg;
+              if (typeof pct === 'number') lastPct = Math.max(0.08, Math.min(0.92, pct));
+              updateRunning();
+            }
+          });
+          if (layout && layout.stats) {
+            const fb = layout.stats.fallbackBands ? ' · ' + layout.stats.fallbackBands + ' fallback' : '';
+            lastMsg = 'Built ' + layout.stats.texts + ' texts, ' + layout.stats.frames + ' frames, ' + layout.stats.images + ' images' + fb;
+            lastPct = 0.95; updateRunning();
+          }
+        }
+        parent.postMessage({ pluginMessage: { type: 'IMPORT_BATCH', items: [{ kind: 'json', name: loadedImgName, data: layout }] } }, '*');
+      } catch (err) {
+        setStatus(err.message || 'Conversion failed.', 'err');
+      } finally {
+        clearInterval(elapsedTimer); elapsedTimer = null;
+        activeAbort = null;
+        convertBtn.disabled = false;
+        cancelBtn.style.display = 'none';
+      }
+    };
+
+    // Tab 3: URL / Localhost capture
+    document.getElementById('captureUrlBtn').onclick = async () => {
+      const targetUrl = document.getElementById('urlInput').value.trim();
+      if (!/^https?:\/\//i.test(targetUrl)) { setStatus('Enter a full http:// or https:// URL.', 'err'); return; }
+      const [w, h] = document.getElementById('urlVp').value.split('x').map(Number);
+      const waitMs = Number(document.getElementById('urlWait').value) || 2000;
+      const btn = document.getElementById('captureUrlBtn');
+      btn.disabled = true;
+      setStatus('Capturing ' + targetUrl + ' (' + w + '×' + h + ')…', 'run', 0.45);
+      try {
+        const r = await fetch(BRIDGE + '/capture', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: targetUrl, width: w, height: h, waitMs })
+        });
+        const j = await r.json();
+        if (!j.ok || !j.data) throw new Error(j.error || 'Capture failed');
+        parent.postMessage({ pluginMessage: { type: 'IMPORT_BATCH', items: [{ kind: 'json', name: j.data.title || targetUrl, data: j.data }] } }, '*');
+      } catch (err) {
+        setStatus(err.message || 'Bridge offline — run: node bridge\\server.js', 'err');
+      } finally { btn.disabled = false; }
+    };
+
+    // Load saved settings
+    parent.postMessage({ pluginMessage: { type: 'LOAD_SETTINGS' } }, '*');
+    window.onmessage = ev => {
+      const msg = ev.data && ev.data.pluginMessage;
+      if (!msg) return;
+      if (msg.type === 'SETTINGS' && msg.data) {
+        if (msg.data.mode) alMode.value = msg.data.mode;
+        if (msg.data.model) savedModels[msg.data.mode || alMode.value] = msg.data.model;
+        if (msg.data.url) aiUrl.value = String(msg.data.url).replace('://127.0.0.1', '://localhost');
+        if (msg.data.key) aiKey.value = msg.data.key;
+        syncAiMode();
+      }
+      if (msg.type === 'DONE') setStatus('Imported ' + (msg.count || 1) + ' item(s) · ' + msg.nodes + ' layers!', 'ok');
+      if (msg.type === 'ERROR') setStatus(msg.error || 'Import failed.', 'err');
+    };
+  </script>
+</body>
+</html>

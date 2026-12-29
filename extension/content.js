@@ -1,0 +1,3653 @@
+(() => {
+  'use strict';
+
+  const U = window.PLUtils;
+  const DISPOSE_EVENT = 'pl-toolkit:dispose';
+  if (window.__plLoaded && window.__plAlive && window.__plAlive()) {
+    if (window.__plToggle) window.__plToggle();
+    return;
+  }
+  document.dispatchEvent(new CustomEvent(DISPOSE_EVENT));
+  window.__plLoaded = true;
+  window.__plAlive = () => {
+    try { return Boolean(chrome.runtime && chrome.runtime.id); } catch (_) { return false; }
+  };
+
+  // ── Runtime State ──────────────────────────────────────────────
+  const S = {
+    active: false,
+    mode: 'inspect', // 'inspect' | 'measure' | 'figma' | 'imagepal'
+    paused: false,
+    curEl: null,
+    selectedEl: null,
+    refEl: null,
+    panelOpen: false,
+    panelTab: 'element',
+    pageView: 'overview',
+    panelWidth: 400,
+    colorFmt: 'hex',
+    exportFmt: 'tailwind',
+    gridOn: false,
+    grid: { type: 'columns', count: 12, margin: 40, gutter: 20, size: 16, color: '#0D99FF', opacity: 15 },
+    grids: [], gridIndex: 0,
+    respOpen: false,
+    respUrl: null,
+    respZoom: 0.6,
+    respSync: true,
+    respDevices: [
+      { name: 'Phone', width: 390, height: 844 },
+      { name: 'Tablet', width: 768, height: 1024 },
+      { name: 'Desktop', width: 1920, height: 1080 }
+    ]
+  };
+
+  const DEVICE_PRESETS = [
+    ['iPhone 17 Pro', 402, 874], ['iPhone 17 Pro Max', 440, 956], ['iPhone 16', 393, 852],
+    ['iPhone 16 Plus', 430, 932], ['iPhone 12–15', 390, 844], ['iPhone SE', 375, 667],
+    ['Galaxy S24/S25', 360, 780], ['Galaxy S25 Ultra', 412, 883], ['Pixel 9', 412, 915],
+    ['Pixel 9 Pro XL', 448, 997], ['Android Compact', 360, 800], ['Android Large', 412, 915],
+    ['iPad mini', 768, 1024], ['iPad Air 11"', 820, 1180], ['iPad Pro 11"', 834, 1194],
+    ['iPad Pro 13"', 1024, 1366], ['Galaxy Tab S', 800, 1280],
+    ['Laptop 1366×768', 1366, 768], ['Laptop 1440×900', 1440, 900], ['Laptop 1536×864', 1536, 864],
+    ['Desktop 1280×800', 1280, 800], ['Desktop Full HD', 1920, 1080]
+  ];
+
+  let pinnedCards = [];
+  let fontBoxes = [];
+  let toastTimer = null;
+  let lastExport = null;
+  let curCursor = { x: 0, y: 0 };
+
+  // Load persisted preferences
+  try {
+    chrome.storage.local.get(['pl_panel_width', 'pl_export_fmt', 'pl_grid', 'pl_grids', 'pl_grid_index']).then(r => {
+      if (r.pl_panel_width) S.panelWidth = U.clamp(Number(r.pl_panel_width) || 400, 300, 800);
+      if (r.pl_export_fmt) S.exportFmt = r.pl_export_fmt;
+      if (r.pl_grid && typeof r.pl_grid === 'object') S.grid = { ...S.grid, ...r.pl_grid };
+      S.grids = Array.isArray(r.pl_grids) && r.pl_grids.length ? r.pl_grids.slice(0, 8).map(g => ({ ...S.grid, ...g })) : [S.grid];
+      S.gridIndex = U.clamp(Number(r.pl_grid_index) || 0, 0, S.grids.length - 1);
+      S.grid = S.grids[S.gridIndex];
+      syncGridPop(); renderGrid();
+      document.documentElement.style.setProperty('--pl-sp-width', `${S.panelWidth}px`);
+    }).catch(() => {});
+  } catch (_) {}
+
+  // ── Build Core DOM ─────────────────────────────────────────────
+  const mk = (tag, id, cls) => {
+    const el = document.createElement(tag);
+    if (id) el.id = id;
+    if (cls) el.className = cls;
+    return el;
+  };
+
+  const bmOverlay = mk('div', 'pl-bm-overlay');
+  const bmMargin = mk('div', 'pl-bm-margin');
+  const bmBorder = mk('div', 'pl-bm-border');
+  const bmPadding = mk('div', 'pl-bm-padding');
+  const bmContent = mk('div', 'pl-bm-content');
+  const bmBadge = mk('div', 'pl-bm-badge');
+  bmOverlay.append(bmMargin, bmBorder, bmPadding, bmContent, bmBadge);
+
+  const distOverlay = mk('div', 'pl-dist-overlay');
+  const distRef = mk('div', 'pl-dist-ref', 'pl-dist-box');
+  const distHov = mk('div', 'pl-dist-hov', 'pl-dist-box');
+  const distLines = mk('div', 'pl-dist-lines');
+  distOverlay.append(distRef, distHov, distLines);
+
+  const rulers = mk('div', 'pl-rulers');
+  const rCorner = mk('div', 'pl-ruler-corner'); rCorner.textContent = 'px';
+  const rH = mk('canvas', 'pl-ruler-h');
+  const rV = mk('canvas', 'pl-ruler-v');
+  rulers.append(rCorner, rH, rV);
+
+  const lgOverlay = mk('div', 'pl-lg-overlay');
+  const panel = mk('div', 'pl-panel'); panel.style.display = 'none';
+  const toastEl = mk('div', 'pl-toast');
+  const ICONS = {
+    inspect: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V6a2 2 0 0 1 2-2h3"/><path d="M15 4h3a2 2 0 0 1 2 2v3"/><path d="M20 15v3a2 2 0 0 1-2 2h-3"/><path d="M9 20H6a2 2 0 0 1-2-2v-3"/><path d="m10 10 8 3.2-3.4.9-.9 3.4Z" fill="currentColor" stroke="none"/></svg>',
+    measure: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v4M11 7v3M15 7v4M19 7v3"/></svg>',
+    grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>',
+    picker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>',
+    image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.7"/><path d="M3.5 17.5l5-4.5 4 3.5 3-2.5 5 4"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    figma: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.5A3.5 3.5 0 0 1 8.5 2H12v7H8.5A3.5 3.5 0 0 1 5 5.5Z"/><path d="M12 2h3.5a3.5 3.5 0 1 1 0 7H12V2Z"/><circle cx="15.5" cy="12.5" r="3.5"/><path d="M5 19.5A3.5 3.5 0 0 1 8.5 16H12v3.5a3.5 3.5 0 1 1-7 0Z"/><path d="M5 12.5A3.5 3.5 0 0 1 8.5 9H12v7H8.5A3.5 3.5 0 0 1 5 12.5Z"/></svg>',
+    responsive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="14" height="11" rx="2"/><path d="M6 19h6M9 15v4"/><rect x="17" y="9" width="5" height="10" rx="1.2"/></svg>',
+    panel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+    play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5v13l11-6.5Z"/></svg>',
+    hide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>'
+  };
+
+  let colorTool = 'eyedropper';
+  try { chrome.storage.local.get('pl_color_tool').then(r => { if (r.pl_color_tool) colorTool = r.pl_color_tool; }).catch(() => {}); } catch (_) {}
+
+  // Figma tray / native-schema onboarding state
+  let figmaScope = 'page';
+  let figmaCaptures = [];
+  let figmaCopyFormat = 'native';
+  let pendingFigmaTarget = null;
+  const figmaTray = mk('div', 'pl-fig-tray');
+  const schemaPrompt = mk('div', 'pl-schema-prompt');
+  const progressHud = mk('div', 'pl-progress-hud');
+  const figSizePop = mk('div', 'pl-fig-size-pop');
+  const figMorePop = mk('div', 'pl-fig-more-pop');
+  let figmaSizeKind = 'desktop';
+  let figmaCustomW = 1920, figmaCustomH = 1080;
+  let figmaTrayExpanded = false;
+  let progHideTimer = null;
+
+  const tt = (title, key) => `<span class="pl-dock-label" aria-hidden="true">${title}</span><span class="pl-tt" aria-hidden="true">${title}${key ? `<kbd>${key}</kbd>` : ''}</span>`;
+  const restoreBtn = mk('button', 'pl-dock-restore');
+  restoreBtn.innerHTML = `<span style="display:inline-flex;width:14px;height:14px;align-items:center">${ICONS.inspect}</span><span>Show Dock</span><kbd style="font:600 9.5px ui-monospace,monospace;opacity:.7;padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.1)">H</kbd>`;
+
+  const colorMenu = mk('div', 'pl-color-menu');
+  colorMenu.setAttribute('role', 'menu');
+  colorMenu.innerHTML = `
+    <button role="menuitemradio" data-ctool="eyedropper"><span class="pl-cm-check">${ICONS.check}</span><span class="pl-cm-ic">${ICONS.picker}</span><span class="pl-cm-lbl">Pick color</span><kbd>C</kbd></button>
+    <button role="menuitemradio" data-ctool="imagepal"><span class="pl-cm-check">${ICONS.check}</span><span class="pl-cm-ic">${ICONS.image}</span><span class="pl-cm-lbl">Colors from image</span><kbd>Shift+C</kbd></button>
+  `;
+
+  const toolbar = mk('div', 'pl-toolbar');
+  toolbar.setAttribute('role', 'toolbar');
+  toolbar.setAttribute('aria-label', 'PixelLens tools');
+  toolbar.innerHTML = `
+    <button data-act="inspect" aria-label="Inspector">${ICONS.inspect}${tt('Inspect', '1')}</button>
+    <button data-act="measure" aria-label="Measure">${ICONS.measure}${tt('Measure', 'M')}</button>
+    <div class="pl-split">
+      <button data-act="grid" aria-label="Layout grid">${ICONS.grid}${tt('Grid', 'G')}</button>
+      <button class="pl-more" data-act="grid-opts" aria-label="Grid settings">${ICONS.chev}${tt('Grid settings', 'Shift+G')}</button>
+    </div>
+    <div class="pl-split">
+      <button data-act="color" aria-label="Pick colors">${ICONS.picker}${tt('Color', 'C')}</button>
+      <button class="pl-more" data-act="color-menu" aria-label="Color tools">${ICONS.chev}${tt('Color tools')}</button>
+    </div>
+    <button data-act="figma" aria-label="Copy to Figma">${ICONS.figma}${tt('Copy to Figma', 'F')}</button>
+    <button data-act="responsive" aria-label="Responsive mode">${ICONS.responsive}${tt('Responsive', 'R')}</button>
+    <button data-act="sidepanel" aria-label="Side panel">${ICONS.panel}${tt('Panel', 'O')}</button>
+    <span class="pl-sep"></span>
+    <button data-act="pause" aria-label="Pause">${ICONS.pause}${tt('Pause', 'P')}</button>
+    <button data-act="quit" aria-label="Quit">${ICONS.power}${tt('Quit', 'Esc')}</button>
+    <button data-act="hide" aria-label="Hide dock">${ICONS.hide}${tt('Hide dock', 'H')}</button>
+  `;
+  function setDockMenu() {}
+
+  const lgPop = mk('div', 'pl-lg-pop');
+  lgPop.innerHTML = `
+    <div class="pl-sp-sec-title"><span>Layout Grid</span><button class="pl-btn" id="pl-lg-close">✕</button></div>
+    <div style="display:flex;gap:5px;align-items:center;margin:6px 0">
+      <select id="pl-lg-layer" aria-label="Grid layer" style="flex:1"></select>
+      <button class="pl-btn" id="pl-lg-add" title="Add grid">+</button>
+      <button class="pl-btn" id="pl-lg-remove" title="Remove grid">−</button>
+    </div>
+    <label>Show this grid <input id="pl-lg-enabled" type="checkbox"></label>
+    <button class="pl-btn pl-btn-primary" id="pl-lg-auto" style="width:100%;margin:4px 0 4px">Auto-detect Site Grid</button>
+    <div style="display:flex;gap:4px;margin-bottom:6px">
+      <button class="pl-btn" id="pl-lg-rhythm" style="flex:1">Rhythm (4/8px)</button>
+      <button class="pl-btn" id="pl-lg-base" style="flex:1">Baseline</button>
+    </div>
+    <label>Type <select id="pl-lg-type"><option value="columns">Columns</option><option value="rows">Rows</option><option value="grid">Square Grid</option></select></label>
+    <label>Count <input id="pl-lg-count" type="number" min="1" max="64"></label>
+    <label>Size (px) <input id="pl-lg-size" type="number" min="2" max="500"></label>
+    <label>Margin (px) <input id="pl-lg-margin" type="number" min="0" max="1000"></label>
+    <label>Gutter (px) <input id="pl-lg-gutter" type="number" min="0" max="500"></label>
+    <label>Color <input id="pl-lg-color" type="color"></label>
+    <div id="pl-lg-hsv" style="margin:4px 0 6px;user-select:none">
+      <canvas id="pl-lg-sv" width="184" height="92" style="width:100%;height:92px;border-radius:6px;border:1px solid rgba(255,255,255,0.16);cursor:crosshair;display:block"></canvas>
+      <input id="pl-lg-hue" type="range" min="0" max="360" value="204" style="width:100%;margin-top:4px;accent-color:#0d99ff">
+    </div>
+    <label>Format <select id="pl-lg-cfmt"><option value="hex">HEX</option><option value="rgb">RGB</option><option value="hsl">HSL</option><option value="hsb">HSB</option></select></label>
+    <div id="pl-lg-cval" style="font:10.5px ui-monospace,monospace;color:#93c5fd;text-align:right;margin-bottom:4px"></div>
+    <label>Opacity (%) <input id="pl-lg-opacity" type="number" min="1" max="100"></label>
+  `;
+
+  const figmaBar = mk('div', 'pl-figma-bar');
+  const FIG_IC = {
+    desktop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+    tablet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>',
+    mobile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>',
+    page: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>',
+    select: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3H3v2M9 3h2M15 3h2M21 5V3h-2M3 9v2M3 15v2M5 21H3v-2M9 21h2M21 9v2"/><path d="m13 13 7 3-3 1-1 3Z" fill="currentColor" stroke="none"/></svg>',
+    down: '<svg class="pl-fig-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
+  };
+  figmaBar.innerHTML = `
+    <button id="pl-fig-mini" title="Show captures"></button>
+    <span class="pl-fig-sep" id="pl-fig-mini-sep" style="display:none"></span>
+    <button id="pl-fig-size-btn" title="Choose capture viewport" aria-expanded="false">${FIG_IC.desktop}<span id="pl-fig-size-lbl">Desktop</span>${FIG_IC.down}</button>
+    <span class="pl-fig-sep"></span>
+    <button id="pl-fig-kiwi" title="Copy entire page directly to Figma (Ctrl+V)">${FIG_IC.page}<span>Entire page</span></button>
+    <button id="pl-fig-select" title="Click any element on the page to copy it to Figma">${FIG_IC.select}<span>Select element</span></button>
+    <span class="pl-fig-sep"></span>
+    <button class="pl-fig-icon" id="pl-fig-more-btn" title="More export options (Plugin, Bridge, JSON, SVG)" aria-expanded="false">${FIG_IC.more}</button>
+    <button class="pl-fig-icon" id="pl-fig-cancel" title="Close">${FIG_IC.close}</button>
+  `;
+  figSizePop.innerHTML = `
+    <button data-fsize="desktop" class="pl-active">${FIG_IC.desktop}<span>Desktop</span><span class="pl-fig-dim">1920×1080</span></button>
+    <button data-fsize="tablet">${FIG_IC.tablet}<span>Tablet</span><span class="pl-fig-dim">820×1180</span></button>
+    <button data-fsize="mobile">${FIG_IC.mobile}<span>Mobile</span><span class="pl-fig-dim">390×844</span></button>
+    <button data-fsize="custom">${FIG_IC.page}<span>Custom…</span><span class="pl-fig-dim" id="pl-fig-custom-dim">1920×1080</span></button>
+    <div class="pl-fig-custom-row" id="pl-fig-custom-row">
+      <input id="pl-fig-w" type="number" value="1920" min="200" max="4000" title="Width">
+      <span style="color:#71717a">×</span>
+      <input id="pl-fig-h" type="number" value="1080" min="200" max="8000" title="Height">
+      <button id="pl-fig-custom-apply" style="margin-left:auto;background:#fff;color:#09090b;padding:5px 10px;border-radius:7px;font-weight:700">Set</button>
+    </div>
+  `;
+  figMorePop.innerHTML = `
+    <button id="pl-fig-push"><span>Push to Figma Plugin</span><span class="pl-fig-pop-sub">Bridge</span></button>
+    <button id="pl-fig-json"><span>Copy Auto-Layout JSON</span><span class="pl-fig-pop-sub">Plugin</span></button>
+    <button id="pl-fig-dl"><span>Download .pixellens.json</span><span class="pl-fig-pop-sub">File</span></button>
+    <div class="pl-fig-pop-sep"></div>
+    <button id="pl-fig-page"><span>Copy Layered SVG</span><span class="pl-fig-pop-sub">SVG</span></button>
+    <button id="pl-fig-save-svg"><span>Save .svg File</span><span class="pl-fig-pop-sub">File</span></button>
+    <div class="pl-fig-pop-sep"></div>
+    <button id="pl-fig-schema"><span>Native Auto Layout…</span><span class="pl-fig-pop-sub">⚙</span></button>
+  `;
+
+  const sidePanel = mk('div', 'pl-sidepanel');
+  sidePanel.innerHTML = `
+    <div id="pl-sp-resizer"></div>
+    <div class="pl-sp-head">
+      <div class="pl-sp-tabs">
+        <button data-tab="element" class="pl-active">Element</button>
+        <button data-tab="page">Page</button>
+      </div>
+      <div style="display:flex;gap:4px">
+        <button class="pl-btn" id="pl-sp-dock" title="Dock left / right">⇄</button>
+        <button class="pl-btn" id="pl-sp-close">✕</button>
+      </div>
+    </div>
+    <div class="pl-sp-cta-wrap">
+      <button id="pl-sp-design-cta" type="button" title="Open DESIGN.md & download consolidated design system ZIP">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+        <span>Get DESIGN.md</span>
+      </button>
+    </div>
+    <div class="pl-sp-subtabs" id="pl-sp-subtabs" style="display:none">
+      <button data-pv="overview" class="pl-active">Overview</button>
+      <button data-pv="colors">Colors</button>
+      <button data-pv="fonts">Fonts</button>
+      <button data-pv="media">Media</button>
+      <button data-pv="anims">Anims</button>
+    </div>
+    <div class="pl-sp-body" id="pl-sp-body"></div>
+  `;
+
+  const imgPalModal = mk('div', 'pl-imgpal');
+  const dsModal = mk('div', 'pl-ds-modal');
+  const assetModal = mk('div', 'pl-asset-preview');
+  const fontModal = mk('div', 'pl-font-details');
+  const xpModal = mk('div', 'pl-xp-modal');
+  const fontTrackBar = mk('div', 'pl-font-track-bar');
+  const paHover = mk('div', 'pl-pa-hover');
+  const paSpot = mk('div', 'pl-pa-spot');
+  const respStage = mk('div', 'pl-resp-stage');
+
+  document.documentElement.append(bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, progressHud, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
+  function syncProgressOffset() {
+    const barHeight = figmaBar.style.display === 'flex' ? (figmaBar.offsetHeight || 50) : 0;
+    const trayOpen = figmaTray.style.display === 'flex';
+    const trayOffset = trayOpen ? ((figmaTray.offsetHeight || 72) + 10) : 0;
+    for (const el of [figmaTray, progressHud, schemaPrompt]) {
+      el.style.setProperty('--pl-figbar-height', `${barHeight}px`);
+      el.style.setProperty('--pl-figtray-offset', `${trayOffset}px`);
+      el.style.setProperty('--pl-figtray-height', `${trayOffset}px`);
+    }
+  }
+  if (typeof ResizeObserver === 'function') {
+    const figmaSizes = new ResizeObserver(syncProgressOffset);
+    figmaSizes.observe(figmaBar);
+    figmaSizes.observe(figmaTray);
+  }
+
+  function showProgressHud(pct, label) {
+    clearTimeout(progHideTimer);
+    const p = Math.max(1, Math.min(100, Math.round(Number(pct) || 0)));
+    const circ = 2 * Math.PI * 8.5;
+    const dash = circ * (1 - p / 100);
+    progressHud.className = '';
+    progressHud.innerHTML = `
+      <svg class="pl-prog-ring" viewBox="0 0 22 22">
+        <circle cx="11" cy="11" r="8.5" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2.5"/>
+        <circle cx="11" cy="11" r="8.5" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round"
+          stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${dash.toFixed(2)}" transform="rotate(-90 11 11)"/>
+      </svg>
+      <span class="pl-prog-label">${U.escHtml(label || 'Copying…')}</span>
+      <span class="pl-prog-pct">${p}%</span>
+      <div class="pl-prog-track"><div class="pl-prog-fill" style="width:${p}%"></div></div>`;
+    syncProgressOffset();
+    progressHud.style.display = 'flex';
+  }
+
+  function finishProgressHud(text, kind = 'done', ms = 3600) {
+    clearTimeout(progHideTimer);
+    progressHud.className = kind === 'warn' ? 'pl-warn' : kind === 'err' ? 'pl-err' : 'pl-done';
+    const icon = kind === 'warn'
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 8v5M12 17h.01"/></svg>'
+      : kind === 'err'
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    progressHud.innerHTML = `<span class="pl-prog-check">${icon}</span><span class="pl-prog-label">${U.escHtml(text)}</span>`;
+    syncProgressOffset();
+    progressHud.style.display = 'flex';
+    progHideTimer = setTimeout(() => { progressHud.style.display = 'none'; }, ms);
+  }
+
+  // ── Toast & Toolbar Sync ───────────────────────────────────────
+  function showToast(text, ms = 2200) {
+    toastEl.textContent = text;
+    toastEl.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, ms);
+  }
+
+  function syncToolbar() {
+    toolbar.querySelectorAll('button[data-act]').forEach(btn => {
+      const a = btn.dataset.act;
+      const on =
+        (a === 'inspect' && S.mode === 'inspect') ||
+        (a === 'measure' && S.mode === 'measure') ||
+        (a === 'grid' && S.gridOn) ||
+        (a === 'color' && S.mode === 'imagepal') ||
+        (a === 'figma' && S.mode === 'figma') ||
+        (a === 'responsive' && S.respOpen) ||
+        (a === 'sidepanel' && S.panelOpen) ||
+        (a === 'pause' && S.paused);
+      btn.classList.toggle('pl-active', on);
+      if (['inspect', 'measure', 'grid', 'figma', 'responsive', 'sidepanel', 'pause'].includes(a)) {
+        btn.setAttribute('aria-pressed', String(on));
+      }
+      if (a === 'pause') {
+        btn.innerHTML = `${S.paused ? ICONS.play : ICONS.pause}${tt(S.paused ? 'Resume' : 'Pause', 'P')}`;
+        btn.setAttribute('aria-label', S.paused ? 'Resume' : 'Pause');
+      }
+      if (a === 'color') {
+        const isImg = colorTool === 'imagepal';
+        btn.innerHTML = `${isImg ? ICONS.image : ICONS.picker}${tt(isImg ? 'Image color' : 'Color', isImg ? 'Shift+C' : 'C')}`;
+        btn.setAttribute('aria-label', isImg ? 'Colors from image' : 'Pick colors');
+      }
+      if (a === 'grid-opts') btn.setAttribute('aria-expanded', String(lgPop.style.display === 'block'));
+      if (a === 'color-menu') btn.setAttribute('aria-expanded', String(colorMenu.style.display === 'flex'));
+    });
+    toolbar.querySelectorAll('svg').forEach(svg => { svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false'); });
+    panel.style.pointerEvents = S.paused ? 'auto' : 'none';
+    colorMenu.querySelectorAll('button[data-ctool]').forEach(b => {
+      const active = b.dataset.ctool === colorTool;
+      b.classList.toggle('pl-active', active);
+      b.setAttribute('aria-checked', String(active));
+    });
+  }
+
+  // ── Box Model & Floating Card ──────────────────────────────────
+  function renderBoxModel(el) {
+    if (!el || U.isOwnUi(el)) { bmOverlay.style.display = 'none'; return; }
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const mt = parseFloat(cs.marginTop) || 0, mr = parseFloat(cs.marginRight) || 0, mb = parseFloat(cs.marginBottom) || 0, ml = parseFloat(cs.marginLeft) || 0;
+    const bt = parseFloat(cs.borderTopWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0, bb = parseFloat(cs.borderBottomWidth) || 0, bl = parseFloat(cs.borderLeftWidth) || 0;
+    const pt = parseFloat(cs.paddingTop) || 0, pr = parseFloat(cs.paddingRight) || 0, pb = parseFloat(cs.paddingBottom) || 0, pl = parseFloat(cs.paddingLeft) || 0;
+
+    const place = (node, x, y, w, h) => {
+      node.style.left = `${x}px`;
+      node.style.top = `${y}px`;
+      node.style.width = `${Math.max(0, w)}px`;
+      node.style.height = `${Math.max(0, h)}px`;
+    };
+    place(bmMargin, r.left - ml, r.top - mt, r.width + ml + mr, r.height + mt + mb);
+    place(bmBorder, r.left, r.top, r.width, r.height);
+    place(bmPadding, r.left + bl, r.top + bt, r.width - bl - br, r.height - bt - bb);
+    place(bmContent, r.left + bl + pl, r.top + bt + pt, r.width - bl - br - pl - pr, r.height - bt - bb - pt - pb);
+
+    bmBadge.textContent = `${U.selectorOf(el)} · ${Math.round(r.width)} × ${Math.round(r.height)}`;
+    bmBadge.style.left = `${U.clamp(r.left, 8, window.innerWidth - 220)}px`;
+    bmBadge.style.top = `${r.top > 28 ? r.top - 26 : r.bottom + 6}px`;
+    bmOverlay.style.display = 'block';
+  }
+
+  function cardHtml(el, pinned = false) {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const fg = U.formatColor(cs.color, S.colorFmt);
+    const bg = U.formatColor(cs.backgroundColor, S.colorFmt);
+    const ctr = U.textContrast(el);
+    const font = (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim();
+    const lh = cs.lineHeight === 'normal' ? 'auto' : cs.lineHeight;
+    const rad = Math.round(parseFloat(cs.borderTopLeftRadius) || 0);
+    const bw = parseFloat(cs.borderTopWidth) || 0;
+    const vars = [];
+    for (let i = 0; i < cs.length && vars.length < 4; i++) {
+      const p = cs[i];
+      if (p.startsWith('--')) {
+        const v = cs.getPropertyValue(p).trim();
+        if (v) vars.push(`${p}: ${v}`);
+      }
+    }
+    const varText = vars.join(' · ');
+    return `
+      <div class="pl-card-head${pinned ? ' pl-pin-head' : ''}">
+        <span class="pl-card-sel">${U.escHtml(U.selectorOf(el))}</span>
+        <span style="display:inline-flex;align-items:center;gap:6px">
+          ${pinned ? '' : '<span class="pl-card-hint">Space to pin</span>'}
+          <span class="pl-card-dim">${Math.round(r.width)}×${Math.round(r.height)}</span>
+          ${pinned ? '<button class="pl-pin-close" title="Remove">×</button>' : ''}
+        </span>
+      </div>
+      <div class="pl-card-row"><span class="pl-card-k">Box Model</span><span class="pl-card-v">${Math.round(r.width)}×${Math.round(r.height)} · ${U.escHtml(cs.boxSizing)}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Display</span><span class="pl-card-v">${U.escHtml(cs.display)} · ${rad}px r · ${bw}px b</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Margin</span><span class="pl-card-v">${Math.round(parseFloat(cs.marginTop))} ${Math.round(parseFloat(cs.marginRight))} ${Math.round(parseFloat(cs.marginBottom))} ${Math.round(parseFloat(cs.marginLeft))}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Padding</span><span class="pl-card-v">${Math.round(parseFloat(cs.paddingTop))} ${Math.round(parseFloat(cs.paddingRight))} ${Math.round(parseFloat(cs.paddingBottom))} ${Math.round(parseFloat(cs.paddingLeft))}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Font</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(`${font} ${cs.fontSize}/${cs.fontWeight}`)}">${U.escHtml(font)} ${cs.fontSize}/${cs.fontWeight}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Line / Align</span><span class="pl-card-v">${U.escHtml(lh)} / ${U.escHtml(cs.textAlign)}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Color</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(fg)}">${fg ? `<span class="pl-swatch" style="background:${U.escAttr(fg)}"></span>${U.escHtml(fg)}` : 'transparent'}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Bg</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(bg)}">${bg ? `<span class="pl-swatch" style="background:${U.escAttr(bg)}"></span>${U.escHtml(bg)}` : 'transparent'}</span></div>
+      ${ctr ? `<div class="pl-card-row"><span class="pl-card-k">Contrast</span><span class="pl-card-v ${ctr.cls}">${ctr.ratio.toFixed(2)}:1 (${ctr.label})</span></div>` : ''}
+      ${varText ? `<div class="pl-card-row"><span class="pl-card-k">CSS vars</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(varText)}">${U.escHtml(varText)}</span></div>` : ''}
+      ${pinned ? '<div class="pl-card-actions"><button data-card-figma="1">Copy for Figma</button></div>' : ''}
+    `;
+  }
+
+  function positionFloatingPanel(x, y) {
+    const pw = 256, ph = panel.offsetHeight || 140;
+    const left = x + 18 + pw > window.innerWidth ? x - pw - 14 : x + 18;
+    const top = y + 18 + ph > window.innerHeight ? y - ph - 14 : y + 18;
+    panel.style.left = `${U.clamp(left, 8, window.innerWidth - pw - 8)}px`;
+    panel.style.top = `${U.clamp(top, 8, window.innerHeight - ph - 8)}px`;
+  }
+
+  // ── Distance Measurement & Rulers ──────────────────────────────
+  function drawRulers(cx, cy) {
+    if (S.mode !== 'measure' || !S.active) { rulers.style.display = 'none'; return; }
+    rulers.style.display = 'block';
+    const dpr = window.devicePixelRatio || 1;
+    const w = window.innerWidth - 18;
+    const h = window.innerHeight - 18;
+    rH.width = w * dpr; rH.height = 18 * dpr; rH.style.width = `${w}px`; rH.style.height = '18px';
+    rV.width = 18 * dpr; rV.height = h * dpr; rV.style.width = '18px'; rV.style.height = `${h}px`;
+
+    const ch = rH.getContext('2d');
+    ch.scale(dpr, dpr);
+    ch.fillStyle = '#0f1117'; ch.fillRect(0, 0, w, 18);
+    ch.strokeStyle = 'rgba(255,255,255,0.28)'; ch.fillStyle = 'rgba(255,255,255,0.65)'; ch.font = '9px ui-monospace, monospace';
+    for (let x = 0; x < w; x += 10) {
+      const th = x % 100 === 0 ? 10 : x % 50 === 0 ? 6 : 4;
+      ch.beginPath(); ch.moveTo(x + 0.5, 18); ch.lineTo(x + 0.5, 18 - th); ch.stroke();
+      if (x % 100 === 0 && x > 0) ch.fillText(String(x), x + 2, 10);
+    }
+    ch.strokeStyle = '#3b82f6'; ch.lineWidth = 1.5;
+    ch.beginPath(); ch.moveTo(cx - 18, 0); ch.lineTo(cx - 18, 18); ch.stroke();
+
+    const cv = rV.getContext('2d');
+    cv.scale(dpr, dpr);
+    cv.fillStyle = '#0f1117'; cv.fillRect(0, 0, 18, h);
+    cv.strokeStyle = 'rgba(255,255,255,0.28)'; cv.fillStyle = 'rgba(255,255,255,0.65)'; cv.font = '9px ui-monospace, monospace';
+    for (let y = 0; y < h; y += 10) {
+      const tw = y % 100 === 0 ? 10 : y % 50 === 0 ? 6 : 4;
+      cv.beginPath(); cv.moveTo(18, y + 0.5); cv.lineTo(18 - tw, y + 0.5); cv.stroke();
+      if (y % 100 === 0 && y > 0) {
+        cv.save(); cv.translate(10, y + 2); cv.rotate(Math.PI / 2); cv.fillText(String(y), 0, 0); cv.restore();
+      }
+    }
+    cv.strokeStyle = '#3b82f6'; cv.lineWidth = 1.5;
+    cv.beginPath(); cv.moveTo(0, cy - 18); cv.lineTo(18, cy - 18); cv.stroke();
+  }
+
+  function renderDistances(ref, hov) {
+    distLines.innerHTML = '';
+    if (!ref || !hov || ref === hov) { distOverlay.style.display = 'none'; return; }
+    distOverlay.style.display = 'block';
+    const a = ref.getBoundingClientRect();
+    const b = hov.getBoundingClientRect();
+    const setBox = (n, r) => { n.style.left = `${r.left}px`; n.style.top = `${r.top}px`; n.style.width = `${r.width}px`; n.style.height = `${r.height}px`; };
+    setBox(distRef, a);
+    setBox(distHov, b);
+
+    const addSeg = (x1, y1, x2, y2, val) => {
+      if (val < 1) return;
+      const line = mk('div', '', 'pl-dist-line');
+      if (Math.abs(y1 - y2) < 1) {
+        line.style.cssText = `left:${Math.min(x1,x2)}px;top:${y1}px;width:${Math.abs(x2-x1)}px;height:1.5px;`;
+      } else {
+        line.style.cssText = `left:${x1}px;top:${Math.min(y1,y2)}px;width:1.5px;height:${Math.abs(y2-y1)}px;`;
+      }
+      const lbl = mk('div', '', 'pl-dist-label');
+      lbl.textContent = `${Math.round(val)}px`;
+      lbl.style.left = `${(x1 + x2) / 2}px`;
+      lbl.style.top = `${(y1 + y2) / 2}px`;
+      distLines.append(line, lbl);
+    };
+
+    const disjointX = a.right <= b.left || b.right <= a.left;
+    const disjointY = a.bottom <= b.top || b.bottom <= a.top;
+    if (disjointX) {
+      const x1 = a.right <= b.left ? a.right : b.right;
+      const x2 = a.right <= b.left ? b.left : a.left;
+      const midY = (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2;
+      addSeg(x1, isFinite(midY) ? midY : (a.top + a.bottom) / 2, x2, isFinite(midY) ? midY : (a.top + a.bottom) / 2, x2 - x1);
+    }
+    if (disjointY) {
+      const y1 = a.bottom <= b.top ? a.bottom : b.bottom;
+      const y2 = a.bottom <= b.top ? b.top : a.top;
+      const midX = (Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2;
+      addSeg(isFinite(midX) ? midX : (a.left + a.right) / 2, y1, isFinite(midX) ? midX : (a.left + a.right) / 2, y2, y2 - y1);
+    }
+    if (!disjointX && !disjointY) {
+      const outer = (a.width * a.height >= b.width * b.height) ? a : b;
+      const inner = outer === a ? b : a;
+      const mx = inner.left + inner.width / 2;
+      const my = inner.top + inner.height / 2;
+      addSeg(mx, outer.top, mx, inner.top, inner.top - outer.top);
+      addSeg(mx, inner.bottom, mx, outer.bottom, outer.bottom - inner.bottom);
+      addSeg(outer.left, my, inner.left, my, inner.left - outer.left);
+      addSeg(inner.right, my, outer.right, my, outer.right - inner.right);
+    }
+  }
+
+  // ── Layout Grid ────────────────────────────────────────────────
+  function saveGridSettings() {
+    if (!S.grids.length) S.grids = [S.grid];
+    try { chrome.storage.local.set({ pl_grid: S.grid, pl_grids: S.grids, pl_grid_index: S.gridIndex }); } catch (_) {}
+  }
+
+  function renderGrid() {
+    if (!S.active || !S.gridOn || S.respOpen) { lgOverlay.style.display = 'none'; return; }
+    lgOverlay.style.display = 'block';
+    lgOverlay.innerHTML = '';
+    lgOverlay.style.backgroundImage = 'none';
+    for (const grid of (S.grids.length ? S.grids : [S.grid])) {
+    if (grid.enabled === false) continue;
+    const c = U.parseColor(grid.color) || { r: 13, g: 153, b: 255 };
+    const fill = `rgba(${c.r},${c.g},${c.b},${U.clamp(grid.opacity, 1, 100) / 100})`;
+    if (grid.type === 'grid') {
+      const layer = mk('div');
+      const sz = U.clamp(Number(grid.size) || 16, 4, 200);
+      layer.style.cssText = `position:absolute;inset:0;background-image:linear-gradient(to right,${fill} 1px,transparent 1px),linear-gradient(to bottom,${fill} 1px,transparent 1px);background-size:${sz}px ${sz}px;`;
+      lgOverlay.appendChild(layer);
+      continue;
+    }
+    const isCol = grid.type === 'columns';
+    const count = U.clamp(Number(grid.count) || 12, 1, 64);
+    const margin = Math.max(0, Number(grid.margin) || 0);
+    const gutter = Math.max(0, Number(grid.gutter) || 0);
+    const wrap = mk('div');
+    wrap.style.cssText = isCol
+      ? `position:absolute;inset:0 ${margin}px;display:grid;grid-template-columns:repeat(${count},1fr);gap:${gutter}px;`
+      : `position:absolute;inset:${margin}px 0;display:grid;grid-template-rows:repeat(${count},1fr);gap:${gutter}px;`;
+    for (let i = 0; i < count; i++) {
+      const track = mk('div');
+      track.style.background = fill;
+      wrap.appendChild(track);
+    }
+    lgOverlay.appendChild(wrap);
+    }
+  }
+
+  function formatLgColor(hex, fmt) {
+    const c = U.parseColor(hex) || { r: 13, g: 153, b: 255, a: 1 };
+    if (fmt === 'rgb') return `rgb(${c.r}, ${c.g}, ${c.b})`;
+    if (fmt === 'hsl' || fmt === 'hsb') {
+      const r = c.r / 255, g = c.g / 255, b = c.b / 255;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+      let h = 0;
+      if (d) {
+        if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+        else if (mx === g) h = ((b - r) / d + 2) * 60;
+        else h = ((r - g) / d + 4) * 60;
+      }
+      if (fmt === 'hsb') {
+        const s = mx ? (d / mx) * 100 : 0;
+        return `hsb(${Math.round(h)}, ${Math.round(s)}%, ${Math.round(mx * 100)}%)`;
+      }
+      const l = (mx + mn) / 2;
+      const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+      return `hsl(${Math.round(h)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`;
+    }
+    return U.toHex(c, false).toUpperCase();
+  }
+
+  function syncGridPop() {
+    if (!S.grids.length) S.grids = [S.grid];
+    const layers = lgPop.querySelector('#pl-lg-layer');
+    layers.innerHTML = S.grids.map((g, i) => `<option value="${i}">Grid ${i + 1} · ${U.escHtml(g.type)}</option>`).join('');
+    layers.value = String(S.gridIndex);
+    lgPop.querySelector('#pl-lg-enabled').checked = S.grid.enabled !== false;
+    lgPop.querySelector('#pl-lg-add').disabled = S.grids.length >= 8;
+    lgPop.querySelector('#pl-lg-remove').disabled = S.grids.length <= 1;
+    lgPop.querySelector('#pl-lg-type').value = S.grid.type;
+    lgPop.querySelector('#pl-lg-count').value = S.grid.count;
+    lgPop.querySelector('#pl-lg-size').value = S.grid.size;
+    lgPop.querySelector('#pl-lg-margin').value = S.grid.margin;
+    lgPop.querySelector('#pl-lg-gutter').value = S.grid.gutter;
+    lgPop.querySelector('#pl-lg-color').value = S.grid.color;
+    lgPop.querySelector('#pl-lg-opacity').value = S.grid.opacity;
+    const fmtEl = lgPop.querySelector('#pl-lg-cfmt');
+    const cval = lgPop.querySelector('#pl-lg-cval');
+    if (fmtEl && cval) cval.textContent = formatLgColor(S.grid.color, fmtEl.value);
+  }
+
+  function detectSiteRhythm() {
+    const vals = [];
+    const els = document.body.getElementsByTagName('*');
+    for (let i = 0; i < Math.min(els.length, 700) && vals.length < 2500; i++) {
+      const el = els[i];
+      if (U.isOwnUi(el)) continue;
+      const cs = getComputedStyle(el);
+      for (const p of ['paddingTop','paddingRight','paddingBottom','paddingLeft','marginTop','marginBottom','gap']) {
+        const v = parseFloat(cs[p]);
+        if (v >= 2 && v <= 256 && Math.abs(v - Math.round(v)) < 0.2) vals.push(Math.round(v));
+      }
+    }
+    const share = unit => vals.length ? vals.filter(v => v % unit === 0).length / vals.length : 0;
+    const unit = share(8) >= 0.55 ? 8 : share(4) >= 0.6 ? 4 : share(5) >= 0.6 ? 5 : 10;
+    S.grid.type = 'grid';
+    S.grid.size = unit;
+    saveGridSettings();
+    syncGridPop(); renderGrid();
+    showToast(`Detected ${unit}px spacing rhythm (${vals.length} samples)`);
+  }
+
+  function detectBaselineGrid() {
+    const votes = new Map();
+    const ps = [...document.querySelectorAll('p')].filter(p => !U.isOwnUi(p)).slice(0, 60);
+    for (const p of ps) {
+      const cs = getComputedStyle(p);
+      const lh = Math.round(parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.5);
+      if (lh >= 8 && lh <= 80) {
+        const w = Math.max(1, (p.textContent || '').trim().length);
+        votes.set(lh, (votes.get(lh) || 0) + w);
+      }
+    }
+    let best = 24, bestV = 0;
+    for (const [k, v] of votes.entries()) if (v > bestV) { best = k; bestV = v; }
+    S.grid.type = 'rows';
+    S.grid.size = 1;
+    S.grid.gutter = Math.max(1, best - 1);
+    S.grid.count = Math.min(64, Math.max(12, Math.floor(window.innerHeight / best)));
+    saveGridSettings();
+    syncGridPop(); renderGrid();
+    showToast(`Detected ${best}px baseline grid`);
+  }
+  function detectSiteGrid() {
+    const vw = window.innerWidth;
+    const els = document.body.getElementsByTagName('*');
+    const marginVotes = new Map();
+    const colVotes = new Map();
+    const gapVotes = new Map();
+    for (let i = 0; i < Math.min(els.length, 6000); i++) {
+      const el = els[i];
+      if (U.isOwnUi(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < vw * 0.45 || r.height < 16) continue;
+      const cs = getComputedStyle(el);
+      if (cs.position === 'fixed' || cs.visibility === 'hidden') continue;
+      const ml = Math.round(r.left);
+      const mr = Math.round(vw - r.right);
+      if (ml >= 8 && Math.abs(ml - mr) <= 4) {
+        const w = 1 + Math.min(r.height, 3000) / 300;
+        marginVotes.set(ml, (marginVotes.get(ml) || 0) + w);
+      }
+      if (/grid/.test(cs.display) && cs.gridTemplateColumns && cs.gridTemplateColumns !== 'none') {
+        const tracks = cs.gridTemplateColumns.split(/\s+/).map(parseFloat).filter(n => n > 0);
+        if (tracks.length >= 2 && tracks.length <= 24) {
+          colVotes.set(tracks.length, (colVotes.get(tracks.length) || 0) + 1);
+          const gp = Math.round(parseFloat(cs.columnGap) || 0);
+          if (gp > 0 && gp <= 100) gapVotes.set(gp, (gapVotes.get(gp) || 0) + 1);
+        }
+      }
+    }
+    const topKey = (m, def) => {
+      let best = def, bestV = 0;
+      for (const [k, v] of m.entries()) if (v > bestV) { bestV = v; best = k; }
+      return best;
+    };
+    let count = topKey(colVotes, 12);
+    if (count < 12 && (12 % count === 0)) count = 12;
+    S.grid.type = 'columns';
+    S.grid.count = count;
+    S.grid.margin = topKey(marginVotes, 40);
+    S.grid.gutter = topKey(gapVotes, 24);
+    saveGridSettings();
+    syncGridPop();
+    renderGrid();
+    showToast(`Detected ${S.grid.count} cols · ${S.grid.margin}px margin · ${S.grid.gutter}px gutter`);
+  }
+
+  let lgH = 204, lgS = 0.95, lgV = 1;
+  function hsvToHex(h, s, v) {
+    const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) [r, g, b] = [c, x, 0];
+    else if (h < 120) [r, g, b] = [x, c, 0];
+    else if (h < 180) [r, g, b] = [0, c, x];
+    else if (h < 240) [r, g, b] = [0, x, c];
+    else if (h < 300) [r, g, b] = [x, 0, c];
+    else [r, g, b] = [c, 0, x];
+    const hx = n => Math.round((n + m) * 255).toString(16).padStart(2, '0');
+    return `#${hx(r)}${hx(g)}${hx(b)}`;
+  }
+  function hexToHsv(hex) {
+    const c = U.parseColor(hex) || { r: 13, g: 153, b: 255, a: 1 };
+    const r = c.r / 255, g = c.g / 255, b = c.b / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0;
+    if (d) {
+      if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+      else if (mx === g) h = ((b - r) / d + 2) * 60;
+      else h = ((r - g) / d + 4) * 60;
+    }
+    return { h, s: mx ? d / mx : 0, v: mx };
+  }
+  function drawSvCanvas() {
+    const cv = lgPop.querySelector('#pl-lg-sv');
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    const w = cv.width, h = cv.height;
+    ctx.fillStyle = `hsl(${Math.round(lgH)}, 100%, 50%)`;
+    ctx.fillRect(0, 0, w, h);
+    const wg = ctx.createLinearGradient(0, 0, w, 0);
+    wg.addColorStop(0, 'rgba(255,255,255,1)'); wg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = wg; ctx.fillRect(0, 0, w, h);
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, 'rgba(0,0,0,0)'); bg.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+    const cx = lgS * w, cy = (1 - lgV) * h;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, 6.2, 0, Math.PI * 2); ctx.stroke();
+  }
+  const svCanvas = lgPop.querySelector('#pl-lg-sv');
+  const hueInput = lgPop.querySelector('#pl-lg-hue');
+  const applyHsv = () => {
+    S.grid.color = hsvToHex(lgH, lgS, lgV);
+    lgPop.querySelector('#pl-lg-color').value = S.grid.color;
+    saveGridSettings();
+    drawSvCanvas(); syncGridPop(); renderGrid();
+  };
+  let svDrag = false;
+  const pickSv = e => {
+    const r = svCanvas.getBoundingClientRect();
+    lgS = U.clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1);
+    lgV = U.clamp(1 - (e.clientY - r.top) / Math.max(1, r.height), 0, 1);
+    applyHsv();
+  };
+  svCanvas.addEventListener('pointerdown', e => { svDrag = true; svCanvas.setPointerCapture(e.pointerId); pickSv(e); });
+  svCanvas.addEventListener('pointermove', e => { if (svDrag) pickSv(e); });
+  svCanvas.addEventListener('pointerup', () => { svDrag = false; });
+  hueInput.addEventListener('input', e => { lgH = Number(e.target.value); applyHsv(); });
+
+  lgPop.querySelector('#pl-lg-close').addEventListener('click', () => { lgPop.style.display = 'none'; });
+  lgPop.querySelector('#pl-lg-layer').addEventListener('change', e => {
+    S.gridIndex = Number(e.target.value); S.grid = S.grids[S.gridIndex];
+    saveGridSettings(); syncGridPop(); renderGrid();
+  });
+  lgPop.querySelector('#pl-lg-add').addEventListener('click', () => {
+    if (!S.grids.length) S.grids = [S.grid];
+    if (S.grids.length >= 8) return;
+    S.grids.push({ ...S.grid, type: 'grid', size: 8, color: '#FF7545', enabled: true });
+    S.gridIndex = S.grids.length - 1; S.grid = S.grids[S.gridIndex];
+    saveGridSettings(); syncGridPop(); renderGrid();
+  });
+  lgPop.querySelector('#pl-lg-remove').addEventListener('click', () => {
+    if (S.grids.length <= 1) return;
+    S.grids.splice(S.gridIndex, 1); S.gridIndex = Math.min(S.gridIndex, S.grids.length - 1);
+    S.grid = S.grids[S.gridIndex]; saveGridSettings(); syncGridPop(); renderGrid();
+  });
+  lgPop.querySelector('#pl-lg-enabled').addEventListener('change', e => {
+    S.grid.enabled = e.target.checked; saveGridSettings(); renderGrid();
+  });
+  lgPop.querySelector('#pl-lg-auto').addEventListener('click', detectSiteGrid);
+  lgPop.querySelector('#pl-lg-rhythm').addEventListener('click', detectSiteRhythm);
+  lgPop.querySelector('#pl-lg-base').addEventListener('click', detectBaselineGrid);
+  lgPop.querySelector('#pl-lg-cfmt').addEventListener('change', () => syncGridPop());
+  ['type', 'count', 'size', 'margin', 'gutter', 'color', 'opacity'].forEach(k => {
+    lgPop.querySelector(`#pl-lg-${k}`).addEventListener('input', e => {
+      S.grid[k] = (k === 'type' || k === 'color') ? e.target.value : Number(e.target.value);
+      if (k === 'color') {
+        const hsv = hexToHsv(S.grid.color);
+        lgH = hsv.h; lgS = hsv.s; lgV = hsv.v;
+        hueInput.value = String(Math.round(lgH));
+        drawSvCanvas();
+      }
+      saveGridSettings();
+      syncGridPop();
+      renderGrid();
+    });
+  });
+  (() => { const hsv = hexToHsv(S.grid.color); lgH = hsv.h; lgS = hsv.s; lgV = hsv.v; hueInput.value = String(Math.round(lgH)); drawSvCanvas(); })();
+
+  // ── Eyedropper & Median Cut Image Palette ──────────────────────
+  async function runEyedropper() {
+    if (!window.EyeDropper) { showToast('EyeDropper not supported in this browser'); return; }
+    try {
+      const res = await new EyeDropper().open();
+      const hex = res.sRGBHex.toUpperCase();
+      await U.copyText(hex);
+      showToast(`Copied ${hex}`);
+    } catch (_) {}
+  }
+
+  function showImagePalette(imgEl) {
+    try {
+      const c = document.createElement('canvas');
+      const maxEdge = 120;
+      const nw = imgEl.naturalWidth || imgEl.width || 120;
+      const nh = imgEl.naturalHeight || imgEl.height || 120;
+      const scale = Math.min(1, maxEdge / Math.max(nw, nh));
+      c.width = Math.max(1, Math.round(nw * scale));
+      c.height = Math.max(1, Math.round(nh * scale));
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(imgEl, 0, 0, c.width, c.height);
+      const colors = U.extractPalette(ctx.getImageData(0, 0, c.width, c.height), 10);
+      if (!colors.length) { showToast('No colors extracted'); return; }
+
+      let fmt = 'css';
+      const renderModal = () => {
+        const code = U.paletteToCode(colors, fmt);
+        imgPalModal.style.display = 'flex';
+        imgPalModal.innerHTML = `
+          <div class="pl-modal-card">
+            <div class="pl-sp-sec-title"><span>Image Color Palette (Median Cut)</span><button class="pl-btn" id="pl-ip-close">✕</button></div>
+            <div class="pl-swatch-grid">${colors.map(col => `
+              <button class="pl-swatch-tile" data-hex="${col.hex}">
+                <span class="pl-swatch-chip" style="background:${col.hex}"></span>
+                <span><strong>${col.hex}</strong> · ${col.pct}</span>
+              </button>`).join('')}
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${['css','tailwind4','tailwind3','json','figma'].map(f => `<button class="pl-btn ${fmt===f?'pl-btn-primary':''}" data-fmt="${f}">${f}</button>`).join('')}
+              <button class="pl-btn pl-btn-primary" id="pl-ip-copy" style="margin-left:auto">Copy Code</button>
+            </div>
+            <pre class="pl-code">${U.escHtml(code)}</pre>
+          </div>`;
+        imgPalModal.querySelector('#pl-ip-close').addEventListener('click', () => { imgPalModal.style.display = 'none'; });
+        imgPalModal.querySelectorAll('[data-hex]').forEach(b => b.addEventListener('click', () => { U.copyText(b.dataset.hex); showToast(`Copied ${b.dataset.hex}`); }));
+        imgPalModal.querySelectorAll('[data-fmt]').forEach(b => b.addEventListener('click', () => { fmt = b.dataset.fmt; renderModal(); }));
+        imgPalModal.querySelector('#pl-ip-copy').addEventListener('click', () => { U.copyText(code); showToast(`Copied ${fmt} palette`); });
+      };
+      renderModal();
+    } catch (_) {
+      showToast('Image blocked by CORS — allow host access or try another image');
+    }
+  }
+
+  // ── Copy to Figma (Clean-Room Editable Layered SVG + Viewport Replay) ──
+  function figmaTargetSize() {
+    // Always treat Desktop as 1920x1080 (skip iframe replay when live window is already ~1920px wide)
+    if (figmaSizeKind === 'desktop') return Math.abs(window.innerWidth - 1920) <= 4 ? null : { w: 1920, h: 1080 };
+    if (figmaSizeKind === 'tablet') return { w: 820, h: 1180 };
+    if (figmaSizeKind === 'mobile') return { w: 390, h: 844 };
+    if (figmaSizeKind === 'custom') return {
+      w: U.clamp(Number(figmaCustomW) || 1920, 200, 4000),
+      h: U.clamp(Number(figmaCustomH) || 1080, 200, 8000)
+    };
+    return null;
+  }
+
+  function closeFigPopovers() {
+    figSizePop.style.display = 'none';
+    figMorePop.style.display = 'none';
+    figmaBar.querySelector('#pl-fig-size-btn')?.setAttribute('aria-expanded', 'false');
+    figmaBar.querySelector('#pl-fig-more-btn')?.setAttribute('aria-expanded', 'false');
+  }
+
+  function syncFigSizeBtn() {
+    const labelMap = { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Mobile', custom: `${figmaCustomW}×${figmaCustomH}` };
+    const iconKey = figmaSizeKind === 'custom' ? 'page' : figmaSizeKind;
+    const btn = figmaBar.querySelector('#pl-fig-size-btn');
+    if (btn) btn.innerHTML = `${FIG_IC[iconKey]}<span id="pl-fig-size-lbl">${U.escHtml(labelMap[figmaSizeKind] || 'Desktop')}</span>${FIG_IC.down}`;
+    figSizePop.querySelectorAll('button[data-fsize]').forEach(b => b.classList.toggle('pl-active', b.dataset.fsize === figmaSizeKind));
+    const cd = figSizePop.querySelector('#pl-fig-custom-dim');
+    if (cd) cd.textContent = `${figmaCustomW}×${figmaCustomH}`;
+    const crow = figSizePop.querySelector('#pl-fig-custom-row');
+    if (crow) crow.style.display = figmaSizeKind === 'custom' ? 'flex' : 'none';
+  }
+
+  figmaBar.querySelector('#pl-fig-size-btn').addEventListener('click', e => {
+    e.stopPropagation();
+    const show = figSizePop.style.display !== 'flex';
+    closeFigPopovers();
+    if (show) {
+      syncFigSizeBtn();
+      const r = e.currentTarget.getBoundingClientRect();
+      figSizePop.style.left = `${U.clamp(r.left, 12, window.innerWidth - 232)}px`;
+      figSizePop.style.bottom = `${Math.round(window.innerHeight - r.top + 8)}px`;
+      figSizePop.style.display = 'flex';
+      e.currentTarget.setAttribute('aria-expanded', 'true');
+    }
+  });
+
+  figSizePop.querySelectorAll('button[data-fsize]').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
+    figmaSizeKind = b.dataset.fsize;
+    syncFigSizeBtn();
+    if (figmaSizeKind !== 'custom') closeFigPopovers();
+  }));
+  figSizePop.querySelector('#pl-fig-custom-apply').addEventListener('click', e => {
+    e.stopPropagation();
+    figmaCustomW = U.clamp(Number(figSizePop.querySelector('#pl-fig-w').value) || 1920, 200, 4000);
+    figmaCustomH = U.clamp(Number(figSizePop.querySelector('#pl-fig-h').value) || 1080, 200, 8000);
+    figmaSizeKind = 'custom';
+    syncFigSizeBtn();
+    closeFigPopovers();
+  });
+
+  figmaBar.querySelector('#pl-fig-more-btn').addEventListener('click', e => {
+    e.stopPropagation();
+    const show = figMorePop.style.display !== 'flex';
+    closeFigPopovers();
+    if (show) {
+      const r = e.currentTarget.getBoundingClientRect();
+      figMorePop.style.left = `${U.clamp(r.right - 224, 12, window.innerWidth - 236)}px`;
+      figMorePop.style.bottom = `${Math.round(window.innerHeight - r.top + 8)}px`;
+      figMorePop.style.display = 'flex';
+      e.currentTarget.setAttribute('aria-expanded', 'true');
+    }
+  });
+
+  function setFigmaScope(scope) {
+    figmaScope = scope;
+    closeFigPopovers();
+    if (scope === 'element') {
+      figmaBar.style.display = 'none';
+      figmaTray.style.display = 'none';
+      syncProgressOffset();
+      S.mode = 'figma';
+      syncToolbar();
+      showToast('Click any element to copy to Figma');
+    } else {
+      figmaBar.style.display = 'flex';
+      S.mode = 'figma';
+      syncToolbar();
+    }
+  }
+
+  function combineSvgTexts(list) {
+    const groups = [];
+    let x = 0, totalW = 0, maxH = 1;
+    for (const [index, e] of list.entries()) {
+      const m = /<svg[^>]*>([\s\S]*)<\/svg>/i.exec(String(e.svg || ''));
+      if (!m) continue;
+      const w = Math.max(1, Number(e.width) || 1024), h = Math.max(1, Number(e.height) || 768);
+      const prefix = `capture-${index}-`;
+      const content = m[1].replace(/(\s)id="([^"]+)"/g, (_, space, id) => `${space}id="${prefix}${id}"`)
+        .replace(/url\(#([^)]+)\)/g, (_, id) => `url(#${prefix}${id})`)
+        .replace(/((?:xlink:)?href=")#([^"]+)"/g, (_, attr, id) => `${attr}#${prefix}${id}"`);
+      groups.push(`<g transform="translate(${Math.round(x)},0)">${content}</g>`);
+      x += w + 24;
+      totalW += w + 24;
+      maxH = Math.max(maxH, h);
+    }
+    if (!groups.length) return '';
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(totalW)}" height="${Math.round(maxH)}" viewBox="0 0 ${Math.round(totalW)} ${Math.round(maxH)}">${groups.join('')}</svg>`;
+  }
+
+  async function makeCaptureThumb() {
+    const uiNodes = [figmaBar, figmaTray, schemaPrompt, toastEl, toolbar, panel];
+    const prev = uiNodes.map(n => n.style.display);
+    uiNodes.forEach(n => { n.style.display = 'none'; });
+    try {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'jpeg', quality: 55 });
+      const url = shot && (shot.url || shot.dataUrl);
+      if (!url) return null;
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+      const c = document.createElement('canvas'); c.width = 132; c.height = 80;
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.68);
+    } catch (_) {
+      return null;
+    } finally {
+      uiNodes.forEach((n, i) => { n.style.display = prev[i]; });
+    }
+  }
+
+  function syncMiniThumb() {
+    const mini = figmaBar.querySelector('#pl-fig-mini');
+    const sep = figmaBar.querySelector('#pl-fig-mini-sep');
+    if (!mini || !sep) return;
+    if (!figmaCaptures.length) { mini.style.display = 'none'; sep.style.display = 'none'; return; }
+    const last = figmaCaptures[figmaCaptures.length - 1];
+    mini.innerHTML = `${last.thumb ? `<img src="${U.escAttr(last.thumb)}" alt="">` : ''}${figmaCaptures.length >= 2 ? `<span class="pl-fig-mini-badge">${figmaCaptures.length}</span>` : ''}`;
+    mini.title = `${figmaCaptures.length} capture${figmaCaptures.length > 1 ? 's' : ''} — click to view / copy all`;
+    mini.style.display = 'inline-flex';
+    sep.style.display = 'block';
+  }
+
+  figmaBar.querySelector('#pl-fig-mini').addEventListener('click', e => {
+    e.stopPropagation();
+    closeFigPopovers();
+    figmaTrayExpanded = !figmaTrayExpanded;
+    renderFigmaTray();
+  });
+
+  function renderFigmaTray() {
+    syncMiniThumb();
+    if (!figmaCaptures.length || !figmaTrayExpanded) { figmaTray.style.display = 'none'; syncProgressOffset(); return; }
+    figmaTray.style.display = 'flex';
+    figmaTray.innerHTML = `<span class="pl-fig-tray-label">Captures</span>` + figmaCaptures.map((c, i) => `
+      <div class="pl-fig-thumb" data-cap="${i}" title="${U.escAttr(c.label)} · ${c.nodes} layers">
+        ${c.thumb ? `<img src="${U.escAttr(c.thumb)}" alt="">` : `<span class="pl-fig-thumb-empty">${U.escHtml(c.kind)}</span>`}
+        <span class="pl-fig-thumb-name">${U.escHtml(c.label)}</span>
+        <button class="pl-fig-thumb-rm" data-rm="${i}" title="Remove" aria-label="Remove capture">×</button>
+      </div>`).join('') + (figmaCaptures.length >= 2
+        ? `<button class="pl-fig-copyall" id="pl-fig-copyall">Copy all (${figmaCaptures.length})</button>` : '') +
+      `<button class="pl-fig-tray-clear" id="pl-fig-tray-clear" title="Clear captures">✕</button>`;
+    figmaTray.querySelectorAll('[data-cap]').forEach(el => el.addEventListener('click', async e => {
+      if (e.target.closest('[data-rm]')) return;
+      const c = figmaCaptures[Number(el.dataset.cap)];
+      if (!c) return;
+      const ok = c.html ? await U.copyHtml(c.html, ' ') : await U.copyText(c.svg || '');
+      finishProgressHud(ok ? 'Copied. Paste it in Figma (Ctrl+V).' : 'Clipboard write failed', ok ? 'done' : 'err');
+    }));
+    figmaTray.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', e => {
+      e.stopPropagation();
+      figmaCaptures.splice(Number(b.dataset.rm), 1);
+      if (!figmaCaptures.length) figmaTrayExpanded = false;
+      renderFigmaTray();
+    }));
+    figmaTray.querySelector('#pl-fig-tray-clear')?.addEventListener('click', () => { figmaCaptures = []; figmaTrayExpanded = false; renderFigmaTray(); });
+    figmaTray.querySelector('#pl-fig-copyall')?.addEventListener('click', copyAllCaptures);
+    syncProgressOffset();
+  }
+
+  async function pushFigmaCapture(entry) {
+    try {
+      const thumb = await makeCaptureThumb();
+      figmaCaptures.push({ ...entry, thumb, at: Date.now() });
+      if (figmaCaptures.length > 8) figmaCaptures.shift();
+      renderFigmaTray();
+    } catch (_) {}
+  }
+
+  async function copyAllCaptures() {
+    if (!window.PLKiwi) await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
+    const savedSchema = (await chrome.storage.local.get('pl_user_figma_schema')).pl_user_figma_schema;
+    if (savedSchema && savedSchema.schemaDeflatedB64 && window.PLKiwi && figmaCaptures.every(c => c.payload)) {
+      try {
+        const enc = await window.PLKiwi.composeNative(figmaCaptures.map(c => c.payload), savedSchema, 120);
+        const ok = await U.copyHtml(enc.html, ' ');
+        showToast(ok ? `Copied all ${figmaCaptures.length} captures as native Auto Layout` : 'Clipboard write failed');
+        return;
+      } catch (err) {
+        showToast(`Copy all (native) failed: ${(err && err.message) || err}`);
+        return;
+      }
+    }
+    if (figmaCaptures.some(c => !c.svg)) {
+      showToast('These captures use different formats. Re-copy them as SVG to combine them.');
+      return;
+    }
+    const combined = combineSvgTexts(figmaCaptures);
+    const ok = combined ? await U.copyText(combined) : false;
+    showToast(ok ? `Copied all ${figmaCaptures.length} captures as layered SVG` : 'No SVG captures available for Copy all');
+  }
+
+  function showSchemaPrompt(target) {
+    pendingFigmaTarget = target || document.body;
+    const render = () => {
+      schemaPrompt.innerHTML = `<span>Experimental native Auto Layout needs a one-time setup. SVG was copied for this capture.</span>
+        <button id="pl-schema-connect">Connect Figma</button>
+        <button id="pl-schema-later">Not now</button>`;
+      schemaPrompt.style.display = 'flex';
+      schemaPrompt.querySelector('#pl-schema-connect').onclick = () => {
+        schemaPrompt.style.display = 'none';
+        openKiwiSchemaSetup(() => {
+          const t = pendingFigmaTarget;
+          pendingFigmaTarget = null;
+          if (t) runFigmaCopy(t, 'kiwi', false);
+        });
+      };
+      schemaPrompt.querySelector('#pl-schema-later').onclick = () => {
+        schemaPrompt.style.display = 'none';
+        try { chrome.storage.local.set({ pl_schema_prompt_dismissed: true }); } catch (_) {}
+      };
+    };
+    try {
+      chrome.storage.local.get('pl_schema_prompt_dismissed').then(r => { if (!r.pl_schema_prompt_dismissed) render(); }).catch(render);
+    } catch (_) { render(); }
+  }
+
+  async function openKiwiSchemaSetup(onReady) {
+    if (!window.PLKiwi) await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
+    const st = await chrome.storage.local.get(['pl_user_figma_schema', 'pl_native_kiwi_enabled']);
+    const existing = st.pl_user_figma_schema;
+    const nativeEnabled = Boolean(st.pl_native_kiwi_enabled);
+    dsModal.style.display = 'flex';
+    dsModal.innerHTML = `
+      <div class="pl-modal-card" style="width:min(540px,92vw)">
+        <div class="pl-sp-sec-title"><span>Native Auto Layout · Experimental</span><button class="pl-btn" id="pl-kw-close">✕</button></div>
+        <p style="margin:0;color:#cbd5e1;font-size:12.5px">Quick Copy defaults to verified <strong>editable layered SVG</strong> so Ctrl+V always renders cleanly in Figma. Enable experimental native <code>fig-kiwi</code> below only if you want Quick Copy to emit native Auto Layout directly (or use <strong>Push / Plugin / JSON</strong> for guaranteed native Auto Layout).</p>
+        ${existing ? `<div style="font-size:11.5px;color:#86efac">Saved schema: v${existing.version} (${(existing.sizeBytes / 1024).toFixed(1)} KB)</div>` : ''}
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e2e8f0;cursor:pointer">
+          <input type="checkbox" id="pl-kw-enable" ${nativeEnabled ? 'checked' : ''} ${existing ? '' : 'disabled'}>
+          Use experimental native <code>fig-kiwi</code> for Quick Copy
+        </label>
+        <ol style="margin:0;padding-left:18px;color:#94a3b8;font-size:12px;line-height:1.6">
+          <li>Open any file in <strong>Figma</strong>, select any single rectangle, and press <strong>Ctrl+C</strong>.</li>
+          <li>Click <strong>Read My Clipboard</strong> below (or press Ctrl+V in the box).</li>
+        </ol>
+        <textarea id="pl-kw-paste" placeholder="Optional: press Ctrl+V here after copying a shape in Figma" style="width:100%;height:76px;border-radius:8px;border:1px solid rgba(255,255,255,0.14);background:#07090e;color:#e2e8f0;padding:8px;font:11px ui-monospace,monospace"></textarea>
+        <div id="pl-kw-status" style="font-size:11.5px;color:#93c5fd"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="pl-btn pl-btn-primary" id="pl-kw-read">Read My Clipboard</button>
+          <button class="pl-btn" id="pl-kw-save">Use Pasted HTML</button>
+          ${existing ? `<button class="pl-btn" id="pl-kw-clear" style="margin-left:auto;color:#fca5a5">Reset to SVG</button>` : ''}
+        </div>
+        <p style="margin:0;color:#64748b;font-size:11px">Saved only inside your browser (<code>chrome.storage.local</code>). Never transmitted anywhere.</p>
+      </div>`;
+    const status = dsModal.querySelector('#pl-kw-status');
+    const enableBox = dsModal.querySelector('#pl-kw-enable');
+    if (enableBox) enableBox.onchange = async () => {
+      await chrome.storage.local.set({ pl_native_kiwi_enabled: Boolean(enableBox.checked) });
+      status.style.color = '#86efac';
+      status.textContent = enableBox.checked
+        ? 'Native fig-kiwi enabled for Quick Copy. If Figma shows a blank frame, turn this off.'
+        : 'Quick Copy set to reliable editable SVG.';
+    };
+    const clearBtn = dsModal.querySelector('#pl-kw-clear');
+    if (clearBtn) clearBtn.onclick = async () => {
+      await chrome.storage.local.remove(['pl_user_figma_schema', 'pl_native_kiwi_enabled']);
+      status.style.color = '#fbbf24';
+      status.textContent = 'Reset complete — Quick Copy now uses reliable editable SVG.';
+      clearBtn.remove();
+      if (enableBox) { enableBox.checked = false; enableBox.disabled = true; }
+    };
+    const saveHtml = async html => {
+      try {
+        const info = window.PLKiwi.extractSchemaFromClipboardHtml(html);
+        await chrome.storage.local.set({ pl_user_figma_schema: info, pl_native_kiwi_enabled: true });
+        try { await chrome.storage.local.remove('pl_schema_prompt_dismissed'); } catch (_) {}
+        dsModal.style.display = 'none';
+        showToast(`Saved your Figma schema v${info.version} (${(info.sizeBytes / 1024).toFixed(1)} KB) — native Auto Layout enabled!`, 3800);
+        if (onReady) onReady(info);
+      } catch (err) {
+        status.style.color = '#f87171';
+        status.textContent = err && err.message ? err.message : 'Could not parse Figma clipboard data.';
+      }
+    };
+    dsModal.querySelector('#pl-kw-close').onclick = () => { dsModal.style.display = 'none'; };
+    dsModal.querySelector('#pl-kw-read').onclick = async () => {
+      try {
+        const items = await navigator.clipboard.read();
+        for (const it of items) {
+          if (it.types.includes('text/html')) {
+            const html = await (await it.getType('text/html')).text();
+            return saveHtml(html);
+          }
+        }
+        status.style.color = '#f87171';
+        status.textContent = 'Clipboard has no HTML payload — copy any shape in Figma first.';
+      } catch (_) {
+        status.style.color = '#f87171';
+        status.textContent = 'Clipboard read blocked — click inside the box above and press Ctrl+V.';
+      }
+    };
+    dsModal.querySelector('#pl-kw-paste').addEventListener('paste', e => {
+      const html = e.clipboardData && e.clipboardData.getData('text/html');
+      if (html) { e.preventDefault(); saveHtml(html); }
+    });
+    dsModal.querySelector('#pl-kw-save').onclick = () => saveHtml(dsModal.querySelector('#pl-kw-paste').value);
+  }
+
+  figmaBar.querySelector('#pl-fig-kiwi').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'kiwi', false); });
+  figmaBar.querySelector('#pl-fig-select').addEventListener('click', () => setFigmaScope('element'));
+  figMorePop.querySelector('#pl-fig-push').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'push', false); });
+  figMorePop.querySelector('#pl-fig-json').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'json', false); });
+  figMorePop.querySelector('#pl-fig-dl').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'json', true); });
+  figMorePop.querySelector('#pl-fig-page').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'svg', false); });
+  figMorePop.querySelector('#pl-fig-save-svg').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'svg', true); });
+  figMorePop.querySelector('#pl-fig-schema').addEventListener('click', () => { closeFigPopovers(); openKiwiSchemaSetup(null); });
+  figmaBar.querySelector('#pl-fig-cancel').addEventListener('click', () => {
+    closeFigPopovers(); figmaBar.style.display = 'none'; figmaTray.style.display = 'none'; figmaTrayExpanded = false; syncProgressOffset(); S.mode = 'inspect'; syncToolbar();
+  });
+
+  // Dual-backdrop (white + black) straight-alpha screenshot recovery for cross-origin tainted media
+  async function shootManyTainted(els, recoverAlpha) {
+    if (!els || !els.length || typeof recoverAlpha !== 'function') return [];
+    const results = new Array(els.length).fill(null);
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, sidePanel, toastEl];
+    const prevDisp = uiNodes.map(n => n.style.display);
+    uiNodes.forEach(n => { n.style.display = 'none'; });
+    const stage = document.createElement('div');
+    stage.id = 'pl-alpha-stage';
+    stage.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+    document.documentElement.appendChild(stage);
+    const lastShot = { t: 0 };
+    const snap = async () => {
+      const wait = Math.max(0, 580 - (Date.now() - lastShot.t));
+      if (wait) await U.sleep(wait);
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      lastShot.t = Date.now();
+      const res = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'png' });
+      const shotUrl = res && (res.url || res.dataUrl);
+      if (!shotUrl) return null;
+      const img = new Image();
+      await new Promise((res2, rej2) => { img.onload = res2; img.onerror = rej2; img.src = shotUrl; });
+      return img;
+    };
+    try {
+      for (let i = 0; i < els.length; i++) {
+        const srcEl = els[i];
+        const r = srcEl.getBoundingClientRect();
+        const rw = Math.round(U.clamp(r.width, 12, window.innerWidth - 32));
+        const rh = Math.round(U.clamp(r.height, 12, window.innerHeight - 32));
+        const clone = srcEl.cloneNode(true);
+        clone.style.cssText = `width:${rw}px;height:${rh}px;margin:0;position:static;opacity:1;visibility:visible;transform:none;object-fit:${getComputedStyle(srcEl).objectFit || 'fill'};`;
+        stage.innerHTML = '';
+        stage.style.background = '#ffffff';
+        stage.appendChild(clone);
+        const wImg = await snap();
+        if (!wImg) continue;
+        stage.style.background = '#000000';
+        const bImg = await snap();
+        if (!bImg) continue;
+        const dpr = wImg.naturalWidth / Math.max(1, window.innerWidth);
+        const cr = clone.getBoundingClientRect();
+        const sx = Math.max(0, Math.round(cr.left * dpr));
+        const sy = Math.max(0, Math.round(cr.top * dpr));
+        const sw = Math.max(1, Math.min(wImg.naturalWidth - sx, Math.round(cr.width * dpr)));
+        const sh = Math.max(1, Math.min(wImg.naturalHeight - sy, Math.round(cr.height * dpr)));
+        const cw = document.createElement('canvas'); cw.width = sw; cw.height = sh;
+        const wCtx = cw.getContext('2d'); wCtx.drawImage(wImg, sx, sy, sw, sh, 0, 0, sw, sh);
+        const cb = document.createElement('canvas'); cb.width = sw; cb.height = sh;
+        const bCtx = cb.getContext('2d'); bCtx.drawImage(bImg, sx, sy, sw, sh, 0, 0, sw, sh);
+        const outRgba = recoverAlpha(wCtx.getImageData(0, 0, sw, sh).data, bCtx.getImageData(0, 0, sw, sh).data);
+        const co = document.createElement('canvas'); co.width = sw; co.height = sh;
+        co.getContext('2d').putImageData(new ImageData(outRgba, sw, sh), 0, 0);
+        results[i] = co.toDataURL('image/png');
+      }
+    } catch (_) {}
+    finally {
+      stage.remove();
+      uiNodes.forEach((n, i) => { n.style.display = prevDisp[i]; });
+    }
+    return results;
+  }
+
+  // Screenshot a live cross-origin <iframe> (e.g. map/dashboard) or blank WebGL <canvas>
+  // by scrolling it cleanly into view, hiding PixelLens UI, and cropping its exact DPR rect.
+  const embedShotState = { last: 0 };
+  async function captureLiveEmbeds(el) {
+    if (!el || !el.isConnected) return null;
+    const origY = window.scrollY;
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, progressHud, schemaPrompt, sidePanel, restoreBtn, paHover, paSpot, respStage, toastEl];
+    const prevDisp = uiNodes.map(n => n.style.display);
+    const hiddenFixed = [];
+    try {
+      uiNodes.forEach(n => { n.style.display = 'none'; });
+      el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      const wait = Math.max(0, 560 - (Date.now() - embedShotState.last));
+      if (wait) await U.sleep(wait);
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      await U.sleep(el.tagName === 'IFRAME' ? 350 : 120);
+      // Hide site fixed/sticky headers, cookie bars, and floating widgets AFTER scroll settles
+      // so scroll-activated sticky navbars never stamp across captured maps/iframes/canvases!
+      try {
+        const allEls = document.getElementsByTagName('*');
+        for (let i = 0; i < Math.min(allEls.length, 6000); i++) {
+          const n = allEls[i];
+          if (U.isOwnUi(n) || n === el || n.contains(el) || el.contains(n)) continue;
+          const pos = getComputedStyle(n).position;
+          if (pos === 'fixed' || pos === 'sticky') {
+            hiddenFixed.push([n, n.style.getPropertyValue('visibility'), n.style.getPropertyPriority('visibility')]);
+            n.style.setProperty('visibility', 'hidden', 'important');
+          }
+        }
+        await new Promise(r => requestAnimationFrame(r));
+      } catch (_) {}
+      embedShotState.last = Date.now();
+      const res = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'png' });
+      const shotUrl = res && (res.url || res.dataUrl);
+      if (!shotUrl) return null;
+      const img = new Image();
+      await new Promise((res2, rej2) => { img.onload = res2; img.onerror = rej2; img.src = shotUrl; });
+      const r = el.getBoundingClientRect();
+      const dpr = img.naturalWidth / Math.max(1, window.innerWidth);
+      const vx0 = Math.max(0, r.left), vy0 = Math.max(0, r.top);
+      const vx1 = Math.min(window.innerWidth, r.right), vy1 = Math.min(window.innerHeight, r.bottom);
+      if (vx1 - vx0 < 20 || vy1 - vy0 < 20) return null;
+      const sx = Math.round(vx0 * dpr), sy = Math.round(vy0 * dpr);
+      const sw = Math.max(1, Math.min(img.naturalWidth - sx, Math.round((vx1 - vx0) * dpr)));
+      const sh = Math.max(1, Math.min(img.naturalHeight - sy, Math.round((vy1 - vy0) * dpr)));
+      const maxW = 1440;
+      const sc = Math.min(1, maxW / sw);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(sw * sc));
+      c.height = Math.max(1, Math.round(sh * sc));
+      c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      return c.toDataURL('image/png');
+    } catch (_) {
+      return null;
+    } finally {
+      for (let i = hiddenFixed.length - 1; i >= 0; i--) {
+        const [n, prev, prio] = hiddenFixed[i];
+        if (prev) n.style.setProperty('visibility', prev, prio || '');
+        else n.style.removeProperty('visibility');
+      }
+      window.scrollTo({ top: origY, behavior: 'instant' });
+      await new Promise(r => requestAnimationFrame(r));
+      uiNodes.forEach((n, i) => { n.style.display = prevDisp[i]; });
+    }
+  }
+
+  async function tryAutoReadFigmaSchema() {
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.read) return null;
+      if (!window.PLKiwi) await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
+      const items = await navigator.clipboard.read();
+      for (const it of items) {
+        if (it.types.includes('text/html')) {
+          const html = await (await it.getType('text/html')).text();
+          if (html && html.includes('<!--(figma)')) {
+            const info = window.PLKiwi.extractSchemaFromClipboardHtml(html);
+            await chrome.storage.local.set({ pl_user_figma_schema: info });
+            return info;
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // An iframe replay can fire 'load' before a SPA has rendered anything.
+  // Use innerText (excludes <script>/<style>!) so we don't falsely treat an unbooted app shell as ready.
+  async function waitForFrameReady(fr, timeout = 6000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeout) {
+      try {
+        const d = fr.contentDocument;
+        if (d && d.readyState === 'complete' && d.body) {
+          const visibleText = (d.body.innerText || '').trim();
+          const hasMedia = d.body.querySelector('img[src],svg,canvas,video');
+          if (visibleText.length > 20 || (visibleText.length > 0 && hasMedia)) { await U.sleep(250); return true; }
+        }
+      } catch (_) {}
+      await U.sleep(120);
+    }
+    return false;
+  }
+
+  // Auth-gated / 100vh internal-scroll SPA shells (Notion, Slack, Linear, Discord, Gmail, Figma, etc.)
+  // fail or render blank/login inside a sandboxed replay iframe — always capture the live authenticated tab!
+  const SPA_APP_HOST_RE = /(?:^|\.)(?:notion\.so|notion\.site|slack\.com|linear\.app|discord\.com|mail\.google\.com|docs\.google\.com|drive\.google\.com|figma\.com|miro\.com|canva\.com|airtable\.com|asana\.com|trello\.com|outlook\.live\.com|outlook\.office\.com|teams\.microsoft\.com|github\.dev|vscode\.dev|clickup\.com|monday\.com|excalidraw\.com)$/i;
+  function isLockedAppShell() {
+    if (SPA_APP_HOST_RE.test(location.hostname || '')) return true;
+    try {
+      const hcs = getComputedStyle(document.documentElement);
+      const bcs = getComputedStyle(document.body);
+      const locked = (hcs.overflowY === 'hidden' || bcs.overflowY === 'hidden') &&
+        document.documentElement.scrollHeight <= window.innerHeight + 48;
+      if (locked) return true;
+      // Also detect fixed full-viewport workspace shells where body height collapses to 0
+      if (document.body.getBoundingClientRect().height < 80 && document.body.children.length > 0) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  // Universal safety net: if a page is canvas-rendered (Figma/Miro/Docs/WebGL), closed Shadow DOM,
+  // or cross-origin framed so DOM capture yields zero visible content, wrap a crisp lossless tab
+  // snapshot in a valid pasteable <svg> so NOTHING ever pastes as a blank screen in Figma.
+  async function captureVisualFallbackSvg() {
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, progressHud, schemaPrompt, sidePanel, toastEl];
+    const prevDisp = uiNodes.map(n => n.style.display);
+    try {
+      uiNodes.forEach(n => { n.style.display = 'none'; });
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'png' });
+      const dataUrl = shot && (shot.url || shot.dataUrl);
+      if (!dataUrl) return null;
+      const w = Math.max(1, Math.round(window.innerWidth));
+      const h = Math.max(1, Math.round(window.innerHeight));
+      const esc = U.escAttr(dataUrl);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><image x="0" y="0" width="${w}" height="${h}" href="${esc}" preserveAspectRatio="xMidYMid slice"/></svg>`;
+      return { svg, width: w, height: h, nodes: 1, painted: true, visualFallback: true, diag: { rootTag: 'VIEWPORT', w, h, nodes: 1, texts: 0, imgs: 1, vectors: 0, rects: 0 } };
+    } catch (_) {
+      return null;
+    } finally {
+      uiNodes.forEach((n, i) => { n.style.display = prevDisp[i]; });
+    }
+  }
+
+  async function runFigmaCopy(target, format = 'kiwi', download = false) {
+    try { return await performFigmaCopy(target, format, download); }
+    catch (err) {
+      finishProgressHud(`Export failed: ${err?.message || err}`, 'err', 4800);
+      S.mode = 'inspect'; syncToolbar();
+    }
+  }
+
+  async function performFigmaCopy(target, format = 'kiwi', download = false) {
+    let isKiwi = format === 'kiwi';
+    const isPush = format === 'push';
+    const isJson = format === 'json' || isPush;
+    let savedSchema = null;
+    let autoSvgFallback = false;
+    const captureLabel = (target === document.body || target === document.documentElement)
+      ? (location.hostname || 'Whole page')
+      : String(U.selectorOf(target || document.body) || 'Element').slice(0, 28);
+    if (isKiwi) {
+      const cfg = await chrome.storage.local.get(['pl_user_figma_schema', 'pl_native_kiwi_enabled']);
+      savedSchema = cfg.pl_user_figma_schema;
+      // Only use experimental native fig-kiwi when the user explicitly opted in via ⚙.
+      // Otherwise copy guaranteed, visually-verified editable layered SVG immediately.
+      if (!cfg.pl_native_kiwi_enabled || !savedSchema || !savedSchema.schemaDeflatedB64) {
+        isKiwi = false;
+        autoSvgFallback = true;
+      }
+    }
+    const sz = figmaTargetSize();
+    const lockedApp = target === document.body && isLockedAppShell();
+    const hasLiveEmbeds = target === document.body && [...document.querySelectorAll('iframe,canvas')].some(el => {
+      if (U.isOwnUi(el)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width >= 60 && r.height >= 40;
+    });
+    closeFigPopovers();
+    figmaBar.style.display = 'flex';
+    const onProgress = (pct, label) => showProgressHud(pct, label);
+    showProgressHud(2, hasLiveEmbeds ? 'Preparing page & live maps…' : lockedApp ? 'Capturing live app workspace…' : sz ? `Preparing ${sz.w}×${sz.h} viewport…` : 'Starting capture…');
+    let res = null;
+    let captureSource = 'live';
+    if (sz && target === document.body && !hasLiveEmbeds && !lockedApp) {
+      await U.sendMsg({ type: 'PL_ALLOW_FRAMING' });
+      const fr = mk('iframe');
+      fr.style.cssText = `position:fixed;left:0;top:0;width:${sz.w}px;height:${sz.h}px;border:0;opacity:0.001;pointer-events:none;z-index:-1;`;
+      fr.setAttribute('sandbox', 'allow-same-origin allow-scripts');
+      fr.src = location.href;
+      document.documentElement.appendChild(fr);
+      try {
+        await new Promise((resolve, reject) => {
+          const t = setTimeout(resolve, 12000);
+          fr.addEventListener('load', () => { clearTimeout(t); resolve(); }, { once: true });
+          fr.addEventListener('error', reject, { once: true });
+        });
+        showProgressHud(14, `Loading ${sz.w}×${sz.h} layout…`);
+        await waitForFrameReady(fr);
+        await U.sendMsg({ type: 'PL_LOAD_FIGMA_FRAMES' });
+        if (fr.contentWindow && fr.contentWindow.PLFigma) {
+          res = (isJson || isKiwi)
+            ? await fr.contentWindow.PLFigma.captureLayoutJson(fr.contentDocument.body, { rtlShapes: isKiwi, onProgress })
+            : await fr.contentWindow.PLFigma.captureSvg(fr.contentDocument.body, { onProgress });
+          // Blocked/blank replay: discard it and capture the real live page instead.
+          const emptyLayout = (isJson || isKiwi) && (!res?.payload?.root || !Array.isArray(res.payload.root.children) || !res.payload.root.children.length);
+          if (res && (Number(res.nodes) < 2 || res.painted === false || emptyLayout)) res = null;
+          else if (res) captureSource = 'iframe';
+        }
+      } catch (_) {}
+      finally {
+        fr.remove();
+        U.sendMsg({ type: 'PL_DISALLOW_FRAMING' });
+      }
+    }
+    if (!res) {
+      if (!window.PLFigma || (isKiwi && !window.PLKiwi)) await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
+      if (!window.PLFigma || (isKiwi && !window.PLKiwi)) { finishProgressHud('Failed to load Figma engine', 'err'); return; }
+      res = (isJson || isKiwi)
+        ? await window.PLFigma.captureLayoutJson(target || document.body, { shootMany: shootManyTainted, shootEmbeds: captureLiveEmbeds, rtlShapes: isKiwi, onProgress })
+        : await window.PLFigma.captureSvg(target || document.body, { shootEmbeds: captureLiveEmbeds, onProgress });
+    }
+    try {
+      console.info('[PixelLens] Quick Copy', { mode: isKiwi ? 'kiwi' : isJson ? 'json' : 'svg', source: captureSource, ...(res && res.diag ? res.diag : { nodes: res && res.nodes, painted: res && res.painted }) });
+    } catch (_) {}
+    if (!isKiwi && !isJson && (!res?.svg || res.painted === false || (res.diag && res.diag.texts === 0 && res.diag.imgs === 0 && res.diag.vectors === 0))) {
+      // Ultimate guarantee: never paste blank on canvas/protected/closed-Shadow-DOM apps!
+      showProgressHud(90, 'Capturing full-view visual snapshot…');
+      const snap = await captureVisualFallbackSvg();
+      if (snap && snap.svg) {
+        res = snap;
+        captureSource = 'visual-fallback';
+      } else if (!res?.svg || res.painted === false) {
+        finishProgressHud('No visible content captured. Try Select element.', 'warn', 4800);
+        S.mode = 'inspect'; syncToolbar(); return;
+      }
+    }
+    if (isKiwi) {
+      try {
+        showProgressHud(94, 'Encoding native Figma layers…');
+        if (!window.PLKiwi) await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
+        const enc = await window.PLKiwi.encodeLayoutToClipboardHtml(res.payload, savedSchema);
+        if (!res.payload?.root || !enc || !enc.html || enc.nodes < 1) throw new Error('empty payload');
+        showProgressHud(98, 'Writing to clipboard…');
+        const ok = await U.copyHtml(enc.html, ' ');
+        if (!ok) throw new Error('clipboard write failed');
+        finishProgressHud('Copied. Paste it in Figma (Ctrl+V).', 'done', 4000);
+        if (ok) await pushFigmaCapture({
+          label: captureLabel, kind: 'kiwi', nodes: enc.nodes, html: enc.html,
+          payload: res.payload, width: Number(res.payload && res.payload.width) || 1024,
+          height: Number(res.payload && res.payload.height) || 768
+        });
+      } catch (err) {
+        showProgressHud(20, 'Switching to editable SVG…');
+        return runFigmaCopy(target, 'svg', false);
+      }
+      S.mode = 'figma';
+      syncToolbar();
+      return;
+    }
+    if (isPush) {
+      showProgressHud(95, 'Sending to Figma Plugin bridge…');
+      const pr = await U.sendMsg({ type: 'PL_BRIDGE_PUSH', payload: res.payload });
+      finishProgressHud(
+        pr && pr.ok
+          ? `Pushed ${res.nodes} layers — click Pull in Figma Plugin.`
+          : 'Local bridge offline — run: node bridge\\server.js',
+        pr && pr.ok ? 'done' : 'warn', 4500
+      );
+    } else if (download && isJson) {
+      const fname = `${location.hostname.replace(/[^a-z0-9.-]/gi, '-')}.pixellens.json`;
+      await U.saveBlob(new Blob([res.json], { type: 'application/json' }), fname);
+      finishProgressHud(`Saved ${fname} (${res.nodes} layers)`, 'done', 4200);
+    } else if (download && !isJson) {
+      if (!res.svg || res.nodes < 1) { finishProgressHud('No visible SVG content to save', 'warn'); return; }
+      const fname = `${location.hostname.replace(/[^a-z0-9.-]/gi, '-') || 'page'}.svg`;
+      const ok = await U.saveBlob(new Blob([res.svg], { type: 'image/svg+xml' }), fname);
+      finishProgressHud(ok ? `Saved ${fname}` : 'SVG download failed', ok ? 'done' : 'err', 4200);
+    } else if (isJson) {
+      showProgressHud(97, 'Copying Auto-Layout JSON…');
+      const kb = (res.json.length / 1024).toFixed(0);
+      const ok = await U.copyText(res.json);
+      finishProgressHud(
+        !ok ? 'Clipboard write failed — click page and retry'
+          : `Copied ${kb} KB (${res.nodes} layers) — paste in Plugin.`,
+        ok ? 'done' : 'err', 4500
+      );
+    } else {
+      if (!res.svg || res.nodes < 1 || !/<(?:text|rect|path|image|line|polygon|circle|ellipse|polyline|use)\b/i.test(res.svg)) {
+        finishProgressHud('No visible content captured. Try Select element.', 'warn', 4500);
+        S.mode = 'inspect'; syncToolbar(); return;
+      }
+      showProgressHud(97, 'Copying to clipboard…');
+      const ok = await U.copyText(res.svg);
+      const lowContent = res.diag && res.diag.texts === 0 && res.diag.imgs === 0 && res.diag.vectors === 0;
+      finishProgressHud(
+        !ok ? 'Clipboard write failed — click once on the page and retry'
+          : res.visualFallback
+            ? 'Copied visual snapshot (canvas app). Paste in Figma.'
+            : lowContent
+              ? `Copied ${res.width}×${res.height} (${res.nodes} shapes, 0 text/images)`
+              : 'Copied. Paste it in Figma (Ctrl+V).',
+        !ok ? 'err' : (lowContent && !res.visualFallback) ? 'warn' : 'done',
+        (lowContent || res.visualFallback) ? 4500 : 3800
+      );
+      if (ok) {
+        await pushFigmaCapture({
+          label: captureLabel, kind: 'svg', nodes: res.nodes, svg: res.svg,
+          width: Number(res.width) || 1024, height: Number(res.height) || 768
+        });
+      }
+    }
+    if (res.needsOrigins && res.needsOrigins.length) {
+      U.sendMsg({ type: 'PL_REQUEST_HOSTS', origins: res.needsOrigins, purpose: 'images' });
+    }
+    S.mode = 'inspect';
+    syncToolbar();
+  }
+
+  // ── Side Panel: Element Tab & Page Tab ─────────────────────────
+  let fixedBarRestores = [];
+  function fitFixedElements(on) {
+    let st = document.getElementById('pl-fit-style');
+    if (!on) {
+      if (st) st.remove();
+      for (let i = fixedBarRestores.length - 1; i >= 0; i--) {
+        const [el, props] = fixedBarRestores[i];
+        for (const [p, v] of Object.entries(props)) {
+          if (v) el.style.setProperty(p, v);
+          else el.style.removeProperty(p);
+        }
+      }
+      fixedBarRestores = [];
+      return;
+    }
+    fitFixedElements(false);
+    st = document.createElement('style');
+    st.id = 'pl-fit-style';
+    const w = Math.round(Math.max(300, sidePanel.getBoundingClientRect().width || 420));
+    const isLeft = sidePanel.classList.contains('pl-dock-left');
+    st.textContent = isLeft
+      ? `html { --pl-sp-width: ${w}px; } body { padding-left: ${w}px !important; transition: padding-left .15s ease; }`
+      : `html { --pl-sp-width: ${w}px; } body { padding-right: ${w}px !important; transition: padding-right .15s ease; }`;
+    document.head.appendChild(st);
+    const vw = window.innerWidth;
+    const all = document.body.getElementsByTagName('*');
+    for (let i = 0; i < Math.min(all.length, 4000); i++) {
+      const el = all[i];
+      if (U.isOwnUi(el)) continue;
+      const cs = getComputedStyle(el);
+      if (cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 120 || r.height < 16) continue;
+      if (isLeft) {
+        if (r.left > 24) continue;
+        fixedBarRestores.push([el, { 'max-width': el.style.maxWidth, left: el.style.left, width: el.style.width }]);
+        if (r.right >= vw - 24 && r.width >= vw * 0.7) {
+          el.style.setProperty('width', `${Math.max(240, vw - w)}px`, 'important');
+          el.style.setProperty('max-width', `${Math.max(240, vw - w)}px`, 'important');
+          el.style.setProperty('left', `${w}px`, 'important');
+        } else {
+          el.style.setProperty('left', `${Math.round((parseFloat(cs.left) || 0) + w)}px`, 'important');
+        }
+      } else {
+        if (r.right < vw - 24) continue;
+        fixedBarRestores.push([el, { 'max-width': el.style.maxWidth, right: el.style.right, width: el.style.width }]);
+        if (r.left <= 24 && r.width >= vw * 0.7) {
+          el.style.setProperty('width', `${Math.max(240, vw - w)}px`, 'important');
+          el.style.setProperty('max-width', `${Math.max(240, vw - w)}px`, 'important');
+          el.style.setProperty('right', `${w}px`, 'important');
+        } else {
+          const curRight = parseFloat(cs.right) || 0;
+          el.style.setProperty('right', `${Math.round(curRight + w)}px`, 'important');
+        }
+      }
+    }
+  }
+
+  async function renderSidePanel() {
+    if (!S.panelOpen) { sidePanel.style.display = 'none'; fitFixedElements(false); return; }
+    sidePanel.style.display = 'flex';
+    fitFixedElements(true);
+    sidePanel.querySelectorAll('.pl-sp-tabs button').forEach(b => b.classList.toggle('pl-active', b.dataset.tab === S.panelTab));
+    const subtabs = sidePanel.querySelector('#pl-sp-subtabs');
+    subtabs.style.display = S.panelTab === 'page' ? 'flex' : 'none';
+    subtabs.querySelectorAll('button').forEach(b => b.classList.toggle('pl-active', b.dataset.pv === S.pageView));
+    const body = sidePanel.querySelector('#pl-sp-body');
+
+    if (S.panelTab === 'element') {
+      await renderElementTab(body);
+    } else {
+      await renderPageTab(body);
+    }
+  }
+
+  function collectElementColors(el) {
+    const out = [], seen = new Set();
+    const add = (label, raw) => {
+      const c = U.parseColor(raw);
+      if (!c || c.a <= 0.01) return;
+      const hex = U.toHex(c, c.a < 0.996).toUpperCase();
+      if (seen.has(hex)) return;
+      seen.add(hex);
+      out.push({ hex, label });
+    };
+    if (!el) return out;
+    const addNode = n => {
+      const cs = getComputedStyle(n);
+      add('Text', cs.color);
+      add('Background', cs.backgroundColor);
+      if ((parseFloat(cs.borderTopWidth) || 0) > 0) add('Border', cs.borderTopColor);
+      if (cs.fill && cs.fill !== 'none') add('SVG fill', cs.fill);
+      if (cs.stroke && cs.stroke !== 'none') add('SVG stroke', cs.stroke);
+      const gradColors = String(cs.backgroundImage || '').match(/(#[0-9a-f]{3,8}|rgba?\([^)]+\)|hsla?\([^)]+\))/gi) || [];
+      gradColors.forEach(v => add('Gradient', v));
+    };
+    addNode(el);
+    const all = el.querySelectorAll('*');
+    for (let i = 0; i < Math.min(all.length, 200) && out.length < 24; i++) {
+      if (!U.isOwnUi(all[i])) addNode(all[i]);
+    }
+    return out;
+  }
+
+  function readableStyleSheets() {
+    const out = [];
+    for (const sh of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
+      try {
+        const rules = window.PLExport && window.PLExport.readable
+          ? window.PLExport.readable(sh)
+          : sh.cssRules;
+        if (rules) out.push(rules);
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  function keyframesCss(name) {
+    const clean = String(name || '').trim();
+    if (!clean || clean === 'none') return '';
+    let found = '';
+    const walk = rules => {
+      for (const rule of rules || []) {
+        if (rule.type === 7 && rule.name === clean) {
+          found = rule.cssText || [...rule.cssRules].map(r => `${r.keyText} { ${r.style.cssText} }`).join('\n');
+        } else if (rule.cssRules) walk(rule.cssRules);
+        if (found) return;
+      }
+    };
+    readableStyleSheets().forEach(walk);
+    return found;
+  }
+
+  function easingCurveSvg(timing) {
+    const preset = {
+      linear: [0, 0, 1, 1], ease: [0.25, 0.1, 0.25, 1],
+      'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1],
+      'ease-in-out': [0.42, 0, 0.58, 1]
+    }[String(timing || '').trim()];
+    const nums = preset || (String(timing).match(/-?[\d.]+/g) || []).slice(0, 4).map(Number);
+    const [x1, y1, x2, y2] = preset || (nums.length === 4 && nums.every(Number.isFinite) ? nums : [0.25, 0.1, 0.25, 1]);
+    const X = v => U.round1(4 + v * 56), Y = v => U.round1(28 - v * 24);
+    return `<svg width="64" height="32" viewBox="0 0 64 32" aria-label="easing curve" style="vertical-align:middle">
+      <rect x="4" y="4" width="56" height="24" rx="3" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.12)"/>
+      <path d="M${X(x1)} ${Y(y1)} L${X(x2)} ${Y(y2)}" stroke="rgba(148,163,184,0.35)" stroke-width="1"/>
+      <path d="M4 28 C ${X(x1)} ${Y(y1)}, ${X(x2)} ${Y(y2)}, 60 4" fill="none" stroke="#38bdf8" stroke-width="2"/>
+    </svg>`;
+  }
+
+  function collectElementAnimations(el) {
+    if (!el) return { anims: [], transitions: [], states: [] };
+    const cs = getComputedStyle(el);
+    const split = v => String(v || '').split(',').map(s => s.trim());
+    const names = split(cs.animationName).filter(n => n && n !== 'none');
+    const dur = split(cs.animationDuration), del = split(cs.animationDelay),
+      ease = split(cs.animationTimingFunction), iter = split(cs.animationIterationCount),
+      dir = split(cs.animationDirection), fill = split(cs.animationFillMode);
+    const anims = names.map((name, i) => ({
+      source: 'CSS', name,
+      duration: dur[i % dur.length] || dur[0] || '0s',
+      delay: del[i % del.length] || del[0] || '0s',
+      easing: ease[i % ease.length] || ease[0] || 'ease',
+      iterations: iter[i % iter.length] || iter[0] || '1',
+      direction: dir[i % dir.length] || dir[0] || 'normal',
+      fill: fill[i % fill.length] || fill[0] || 'none',
+      keyframes: keyframesCss(name)
+    }));
+    const running = el.getAnimations
+      ? el.getAnimations({ subtree: true })
+      : (document.getAnimations ? document.getAnimations().filter(a => a.effect && a.effect.target && (el === a.effect.target || el.contains(a.effect.target))) : []);
+    running.forEach(a => {
+      const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : {};
+      const name = a.animationName || a.id || 'WAAPI';
+      if (anims.some(x => x.name === name)) return;
+      const kfs = a.effect && a.effect.getKeyframes ? a.effect.getKeyframes() : [];
+      anims.push({
+        source: 'WAAPI', name,
+        duration: `${Math.round(Number(t.duration) || 0)}ms`,
+        delay: `${Math.round(Number(t.delay) || 0)}ms`,
+        easing: t.easing || 'linear', iterations: String(t.iterations || 1),
+        direction: 'normal', fill: t.fill || 'both',
+        keyframes: JSON.stringify(kfs, null, 2)
+      });
+    });
+    const tProps = split(cs.transitionProperty), tDur = split(cs.transitionDuration),
+      tEase = split(cs.transitionTimingFunction), tDel = split(cs.transitionDelay);
+    const transitions = tProps.filter(p => p && p !== 'all' && p !== 'none').map((p, i) => ({
+      property: p, duration: tDur[i % tDur.length] || '0s',
+      easing: tEase[i % tEase.length] || 'ease', delay: tDel[i % tDel.length] || '0s'
+    }));
+    const states = [];
+    for (const pseudo of ['hover', 'focus', 'active']) {
+      const decls = [];
+      const walk = rules => {
+        for (const rule of rules || []) {
+          if (!rule.selectorText || !rule.style) { if (rule.cssRules) walk(rule.cssRules); continue; }
+          for (const part of rule.selectorText.split(',')) {
+            const base = part.trim().replace(new RegExp(`:${pseudo}(?=[\\s:.\[>]|$)`, 'g'), '');
+            if (base !== part.trim()) {
+              try { if (el.matches(base)) decls.push(rule.style.cssText); } catch (_) {}
+            }
+          }
+          if (rule.cssRules) walk(rule.cssRules);
+        }
+      };
+      readableStyleSheets().forEach(walk);
+      if (decls.length) states.push({ pseudo, css: [...new Set(decls)].slice(0, 6).join('\n') });
+    }
+    return { anims: anims.slice(0, 30), transitions: transitions.slice(0, 12), states };
+  }
+
+  function replayElementAnimations(el) {
+    if (!el) return;
+    let played = 0;
+    try {
+      const all = el.getAnimations ? el.getAnimations({ subtree: true }) : [];
+      all.forEach(a => { try { a.cancel(); a.play(); played++; } catch (_) {} });
+    } catch (_) {}
+    if (!played) {
+      const prev = el.style.animationName;
+      el.style.animationName = 'none';
+      void el.offsetWidth;
+      el.style.animationName = prev;
+    }
+    showToast(`Replayed ${played || 'CSS'} animation(s)`);
+  }
+
+  function elementAnimationBrief(el, info) {
+    const lines = [`# Animations on ${U.selectorOf(el)}`, ''];
+    lines.push('## CSS animations / playing now');
+    if (!info.anims.length) lines.push('(none detected)');
+    info.anims.forEach(a => lines.push(`- ${a.name} (${a.source}) · duration ${a.duration} · delay ${a.delay} · easing ${a.easing} · iterations ${a.iterations} · direction ${a.direction} · fill ${a.fill}`, '### Keyframes', '```css', a.keyframes || '(keyframes unavailable)', '```'));
+    lines.push('', '## Transitions');
+    info.transitions.forEach(t => lines.push(`- ${t.property}: ${t.duration} ${t.easing} delay ${t.delay}`));
+    if (!info.transitions.length) lines.push('(none detected)');
+    lines.push('', '## State styles');
+    info.states.forEach(s => lines.push(`### :${s.pseudo}`, '```css', s.css, '```'));
+    if (!info.states.length) lines.push('(none detected)');
+    return lines.join('\n');
+  }
+
+  async function renderElementTab(body) {
+    const el = S.selectedEl;
+    if (!el) {
+      body.innerHTML = `<div class="pl-sp-sec"><div class="pl-sp-sec-title">No element selected</div><p style="margin:0;color:#94a3b8">Click any element in Inspect mode (<kbd>1</kbd>) to inspect styles, preview, and export code.</p></div>`;
+      return;
+    }
+    if (!window.PLExport) await U.sendMsg({ type: 'PL_LOAD_EXPORT' });
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const animInfo = collectElementAnimations(el);
+    let exportHtml = '';
+    if (window.PLExport) {
+      const prep = await window.PLExport.prepare(document);
+      lastExport = window.PLExport.build(el);
+      const code = lastExport.text(S.exportFmt);
+      const m = await lastExport.measure();
+      const scoreBadge = m.score >= 97 ? '#4ade80' : m.score >= 90 ? '#fbbf24' : '#f87171';
+      exportHtml = `
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Export Code</span><span style="color:${scoreBadge}">${m.score}% match</span></div>
+          <div class="pl-preview-box"><iframe id="pl-xp-frame"></iframe></div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap">
+            ${lastExport.formats.map(f => `<button class="pl-btn ${S.exportFmt===f?'pl-btn-primary':''}" data-xp-fmt="${f}">${f}</button>`).join('')}
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="pl-btn pl-btn-primary" id="pl-xp-copy" style="flex:1">Copy ${S.exportFmt}</button>
+            <button class="pl-btn" id="pl-xp-full">Preview</button>
+            <button class="pl-btn" id="pl-xp-dl">Save</button>
+          </div>
+          ${prep.needs && prep.needs.length ? `<button class="pl-btn" id="pl-xp-grant">Allow CSS from ${prep.needs.length} host(s)</button>` : ''}
+          <pre class="pl-code">${U.escHtml(code.slice(0, 14000))}</pre>
+        </div>`;
+    }
+
+    const elText = (el.innerText || '').trim().slice(0, 600);
+    const elFg = U.formatColor(cs.color, S.colorFmt);
+    const elBg = U.formatColor(cs.backgroundColor, S.colorFmt);
+    const elFont = (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim();
+    const computedLines = ['width','height','display','padding','margin','font-family','font-size','font-weight','line-height','letter-spacing','color','background-color','border-radius','box-shadow']
+      .map(p => `${p}: ${cs.getPropertyValue(p)};`).join('\n');
+    const getMatchedSourceCss = target => {
+      const blocks = [];
+      const readable = sh => (window.PLExport && window.PLExport.readable) ? window.PLExport.readable(sh) : (() => { try { return sh.cssRules; } catch (_) { return null; } })();
+      const walk = rs => {
+        if (!rs || blocks.length >= 24) return;
+        for (const ru of rs) {
+          if (ru.cssRules && ru.type !== 1) { walk(ru.cssRules); continue; }
+          if (ru.type !== 1 || !ru.selectorText) continue;
+          try { if (target.matches(ru.selectorText)) blocks.push(`${ru.selectorText} {\n  ${ru.style.cssText.replace(/;\s*/g, ';\n  ').trim()}\n}`); } catch (_) {}
+        }
+      };
+      for (const sh of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) walk(readable(sh));
+      if (target.style && target.style.cssText) blocks.push(`element.style {\n  ${target.style.cssText}\n}`);
+      return blocks.join('\n\n') || '/* No matching readable rules found */';
+    };
+    let cssMode = 'computed';
+    const elImgs = [...el.querySelectorAll('img,svg,video')].filter(n => !U.isOwnUi(n)).slice(0, 12);
+    const cssProps = ['width','height','display','padding','margin','font-family','font-size','font-weight','line-height','letter-spacing','color','background-color','border-radius','box-shadow'];
+    const getTailwindCss = () => {
+      const cls = [];
+      const add = (p, val) => { if (val && val !== 'none' && val !== 'normal' && val !== '0px' && val !== 'rgba(0, 0, 0, 0)') cls.push(`${p}-[${String(val).replace(/\s+/g, '_')}]`); };
+      if (cs.display && cs.display !== 'block') cls.push(cs.display === 'flex' ? 'flex' : cs.display === 'grid' ? 'grid' : cs.display === 'inline-flex' ? 'inline-flex' : cs.display);
+      add('w', `${Math.round(r.width)}px`); add('h', `${Math.round(r.height)}px`);
+      add('p', cs.padding); add('m', cs.margin);
+      add('text', cs.fontSize); add('font', cs.fontWeight);
+      add('leading', cs.lineHeight); add('tracking', cs.letterSpacing);
+      const fgH = U.formatColor(cs.color, 'hex'); if (fgH) cls.push(`text-[${fgH}]`);
+      const bgH = U.formatColor(cs.backgroundColor, 'hex'); if (bgH) cls.push(`bg-[${bgH}]`);
+      add('rounded', cs.borderRadius);
+      return `className="${cls.join(' ')}"`;
+    };
+    const getReactStyle = () => {
+      const camel = p => p.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+      const lines = cssProps.map(p => {
+        const v = cs.getPropertyValue(p).trim();
+        return v ? `  ${camel(p)}: ${JSON.stringify(v)},` : null;
+      }).filter(Boolean);
+      return `style={{\n${lines.join('\n')}\n}}`;
+    };
+
+    body.innerHTML = `
+      <div class="pl-sp-sec">
+        <div class="pl-sp-sec-title"><span>${U.escHtml(U.selectorOf(el))}</span><span>${Math.round(r.width)} × ${Math.round(r.height)}</span></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="pl-btn" id="pl-copy-sel">Copy Selector</button>
+          <button class="pl-btn pl-btn-primary" id="pl-copy-figma-kiwi" title="Copy using the selected Figma format">Quick Copy</button>
+          <button class="pl-btn" id="pl-copy-figma-json">For Plugin</button>
+          <button class="pl-btn" id="pl-copy-figma-el">SVG</button>
+        </div>
+      </div>
+      <div class="pl-sp-sec">
+        <div class="pl-sp-sec-title"><span>Box Model</span><span>${Math.round(r.width)} × ${Math.round(r.height)}</span></div>
+        <div class="pl-card-row"><span class="pl-card-k">Content</span><span class="pl-card-v">${Math.max(0, Math.round(r.width - (parseFloat(cs.borderLeftWidth)||0) - (parseFloat(cs.borderRightWidth)||0) - (parseFloat(cs.paddingLeft)||0) - (parseFloat(cs.paddingRight)||0)))} × ${Math.max(0, Math.round(r.height - (parseFloat(cs.borderTopWidth)||0) - (parseFloat(cs.borderBottomWidth)||0) - (parseFloat(cs.paddingTop)||0) - (parseFloat(cs.paddingBottom)||0)))}</span></div>
+        <div class="pl-card-row"><span class="pl-card-k">Padding</span><span class="pl-card-v">${Math.round(parseFloat(cs.paddingTop)||0)} ${Math.round(parseFloat(cs.paddingRight)||0)} ${Math.round(parseFloat(cs.paddingBottom)||0)} ${Math.round(parseFloat(cs.paddingLeft)||0)}</span></div>
+        <div class="pl-card-row"><span class="pl-card-k">Border</span><span class="pl-card-v">${Math.round(parseFloat(cs.borderTopWidth)||0)} ${Math.round(parseFloat(cs.borderRightWidth)||0)} ${Math.round(parseFloat(cs.borderBottomWidth)||0)} ${Math.round(parseFloat(cs.borderLeftWidth)||0)}</span></div>
+        <div class="pl-card-row"><span class="pl-card-k">Margin</span><span class="pl-card-v">${Math.round(parseFloat(cs.marginTop)||0)} ${Math.round(parseFloat(cs.marginRight)||0)} ${Math.round(parseFloat(cs.marginBottom)||0)} ${Math.round(parseFloat(cs.marginLeft)||0)}</span></div>
+        <div class="pl-card-row"><span class="pl-card-k">Sizing</span><span class="pl-card-v">${U.escHtml(cs.boxSizing)} · ${U.escHtml(cs.display)}</span></div>
+      </div>
+      ${exportHtml}
+      <div class="pl-sp-sec">
+        <div class="pl-sp-sec-title"><span>Typography</span><span>${U.escHtml(cs.fontSize)} / ${U.escHtml(cs.fontWeight)}</span></div>
+        <div style="font-family:'${U.escAttr(elFont)}',sans-serif;font-size:${U.clamp(parseFloat(cs.fontSize)||16,12,28)}px;font-weight:${cs.fontWeight};padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.04);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${U.escHtml(elFont)} — Aa Bb Cc 0123</div>
+      </div>
+      <div class="pl-sp-sec" id="pl-el-anim-sec">
+        <div class="pl-sp-sec-title"><span>Animations (${animInfo.anims.length})</span>
+          <div style="display:flex;gap:4px">
+            <button class="pl-btn" id="pl-el-anim-replay">Replay</button>
+            <button class="pl-btn" id="pl-el-anim-rescan">Rescan</button>
+            <button class="pl-btn pl-btn-primary" id="pl-el-anim-copy-all">Copy for AI</button>
+          </div>
+        </div>
+        ${animInfo.anims.length ? animInfo.anims.map((a, i) => `
+          <div class="pl-anim-card" data-el-anim="${i}" style="padding:7px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);margin-bottom:5px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <strong>${U.escHtml(a.name)}</strong>
+              <button class="pl-btn" data-el-anim-copy="${i}">Copy AI</button>
+            </div>
+            <div style="color:#94a3b8;font-size:10.5px">${U.escHtml(a.source)} · ${U.escHtml(a.duration)} · delay ${U.escHtml(a.delay)} · ×${U.escHtml(a.iterations)} · ${U.escHtml(a.direction)} · ${U.escHtml(a.fill)}</div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:4px">${easingCurveSvg(a.easing)}<code style="font-size:10px;color:#93c5fd">${U.escHtml(a.easing)}</code></div>
+            <details style="margin-top:4px"><summary style="cursor:pointer;font-size:10px;color:#93c5fd">Keyframes</summary><pre class="pl-code" style="max-height:120px;white-space:pre-wrap">${U.escHtml(a.keyframes || '/* no keyframes found */')}</pre></details>
+          </div>`).join('') : '<p style="margin:0;color:#94a3b8">No animations on this element. Press Rescan after hovering or pausing the toolkit.</p>'}
+        ${animInfo.transitions.length ? `<div style="margin-top:8px"><strong style="font-size:11px">Transitions</strong>${animInfo.transitions.map(t => `<div class="pl-card-row"><span class="pl-card-k">${U.escHtml(t.property)}</span><span class="pl-card-v">${U.escHtml(t.duration)} · ${U.escHtml(t.easing)} · ${U.escHtml(t.delay)}</span></div>`).join('')}</div>` : ''}
+        ${animInfo.states.length ? `<div style="margin-top:8px"><strong style="font-size:11px">State styles</strong>${animInfo.states.map(s => `<details style="margin-top:4px"><summary style="cursor:pointer;font-size:10.5px;color:#93c5fd">:${U.escHtml(s.pseudo)}</summary><pre class="pl-code" style="white-space:pre-wrap">${U.escHtml(s.css)}</pre></details>`).join('')}</div>` : ''}
+      </div>
+      <div class="pl-sp-sec">
+        <div class="pl-sp-sec-title"><span>Colors</span>
+          <select id="pl-el-cfmt" class="pl-btn" style="padding:2px 6px;background:#1e293b;color:#f8fafc">
+            <option value="hex" ${S.colorFmt==='hex'?'selected':''}>HEX</option>
+            <option value="hexa" ${S.colorFmt==='hexa'?'selected':''}>HEXA</option>
+            <option value="rgb" ${S.colorFmt==='rgb'?'selected':''}>RGB</option>
+            <option value="rgba" ${S.colorFmt==='rgba'?'selected':''}>RGBA</option>
+            <option value="hsl" ${S.colorFmt==='hsl'?'selected':''}>HSL</option>
+            <option value="hsla" ${S.colorFmt==='hsla'?'selected':''}>HSLA</option>
+          </select>
+        </div>
+        <div class="pl-card-row"><span class="pl-card-k">Text</span><span class="pl-card-v">${elFg ? `<span class="pl-swatch" style="background:${U.escAttr(elFg)}"></span>${U.escHtml(elFg)}` : 'transparent'}</span></div>
+        <div class="pl-card-row"><span class="pl-card-k">Background</span><span class="pl-card-v">${elBg ? `<span class="pl-swatch" style="background:${U.escAttr(elBg)}"></span>${U.escHtml(elBg)}` : 'transparent'}</span></div>
+        ${(() => {
+          const all = collectElementColors(el);
+          return all.length ? `<div class="pl-swatch-grid" style="margin-top:8px">${all.map(c => `<button class="pl-swatch-tile" data-el-color="${U.escAttr(U.formatColor(c.hex, S.colorFmt))}" title="${U.escAttr(c.label)}"><span class="pl-swatch-chip" style="background:${U.escAttr(c.hex)}"></span><span><strong>${U.escHtml(U.formatColor(c.hex, S.colorFmt))}</strong><br><span style="color:#94a3b8;font-size:9px">${U.escHtml(c.label)}</span></span></button>`).join('')}</div>` : '';
+        })()}
+      </div>
+      ${elImgs.length ? `<div class="pl-sp-sec"><div class="pl-sp-sec-title"><span>Element Assets (${elImgs.length})</span></div><div class="pl-asset-grid">${elImgs.map(n => {
+        if (n.tagName === 'VIDEO') {
+          const vsrc = n.currentSrc || n.src || (n.querySelector('source') && n.querySelector('source').src) || '';
+          return `<div class="pl-asset-card">${n.poster ? `<img src="${U.escAttr(n.poster)}" alt="">` : `<video src="${U.escAttr(vsrc)}" muted style="max-height:60px"></video>`}<span class="pl-badge">VIDEO</span></div>`;
+        }
+        const u = n.tagName === 'IMG' ? (n.currentSrc || n.src) : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(n))}`;
+        return `<div class="pl-asset-card"><img src="${U.escAttr(u)}" alt=""><span class="pl-badge">${n.tagName}</span></div>`;
+      }).join('')}</div></div>` : ''}
+      ${elText ? `<div class="pl-sp-sec"><div class="pl-sp-sec-title"><span>Text Content</span><button class="pl-btn" id="pl-copy-txt">Copy</button></div><pre class="pl-code" style="max-height:90px;white-space:pre-wrap">${U.escHtml(elText)}</pre></div>` : ''}
+      <div class="pl-sp-sec">
+        <div class="pl-sp-sec-title"><span>CSS Inspector</span><button class="pl-btn" id="pl-copy-css">Copy</button></div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap">
+          <button class="pl-btn pl-btn-primary" data-cmode="computed">Computed</button>
+          <button class="pl-btn" data-cmode="source">Source Rules</button>
+          <button class="pl-btn" data-cmode="tailwind">Tailwind</button>
+          <button class="pl-btn" data-cmode="react">React</button>
+        </div>
+        <pre class="pl-code" id="pl-css-out">${U.escHtml(computedLines)}</pre>
+      </div>
+    `;
+
+    const frame = body.querySelector('#pl-xp-frame');
+    if (frame && lastExport) {
+      const w = lastExport.model.width;
+      const h = lastExport.model.height;
+      const scale = Math.min(1, (body.clientWidth - 46) / Math.max(1, w));
+      frame.style.width = `${w}px`; frame.style.height = `${h}px`;
+      frame.style.transform = `scale(${scale})`;
+      lastExport.renderIntoIframe(frame);
+    }
+
+    body.querySelector('#pl-copy-sel')?.addEventListener('click', () => { U.copyText(U.selectorOf(el, true)); showToast('Copied selector'); });
+    body.querySelector('#pl-copy-figma-kiwi')?.addEventListener('click', () => runFigmaCopy(el, 'kiwi', false));
+    body.querySelector('#pl-copy-figma-json')?.addEventListener('click', () => runFigmaCopy(el, 'json', false));
+    body.querySelector('#pl-copy-figma-el')?.addEventListener('click', () => runFigmaCopy(el, 'svg', false));
+    body.querySelector('#pl-copy-css')?.addEventListener('click', () => {
+      const txt = body.querySelector('#pl-css-out')?.textContent || computedLines;
+      U.copyText(txt); showToast(`Copied ${cssMode} CSS`);
+    });
+    body.querySelectorAll('[data-cmode]').forEach(b => b.addEventListener('click', () => {
+      cssMode = b.dataset.cmode;
+      body.querySelectorAll('[data-cmode]').forEach(x => x.classList.toggle('pl-btn-primary', x === b));
+      const out = body.querySelector('#pl-css-out');
+      if (out) out.textContent = cssMode === 'source' ? getMatchedSourceCss(el) : cssMode === 'tailwind' ? getTailwindCss() : cssMode === 'react' ? getReactStyle() : computedLines;
+    }));
+    body.querySelector('#pl-copy-txt')?.addEventListener('click', () => { U.copyText(elText); showToast('Copied text'); });
+    body.querySelector('#pl-el-cfmt')?.addEventListener('change', e => { S.colorFmt = e.target.value; renderElementTab(body); });
+    body.querySelectorAll('[data-el-color]').forEach(b => b.addEventListener('click', () => { U.copyText(b.dataset.elColor); showToast(`Copied ${b.dataset.elColor}`); }));
+    body.querySelector('#pl-el-anim-replay')?.addEventListener('click', () => replayElementAnimations(el));
+    body.querySelector('#pl-el-anim-rescan')?.addEventListener('click', () => renderElementTab(body));
+    body.querySelector('#pl-el-anim-copy-all')?.addEventListener('click', () => { U.copyText(elementAnimationBrief(el, animInfo)); showToast('Copied animation brief'); });
+    body.querySelectorAll('[data-el-anim-copy]').forEach(b => b.addEventListener('click', () => {
+      const a = animInfo.anims[Number(b.dataset.elAnimCopy)];
+      if (!a) return;
+      U.copyText(elementAnimationBrief(el, { anims: [a], transitions: [], states: [] }));
+      showToast(`Copied ${a.name} brief`);
+    }));
+    body.querySelector('#pl-xp-full')?.addEventListener('click', () => {
+      if (!lastExport) return;
+      let zoom = 0.75;
+      let vp = 'desktop';
+      const sizes = {
+        desktop: [Number(lastExport.model.width) || 1024, Number(lastExport.model.height) || 768],
+        tablet: [768, 1024],
+        phone: [390, 844]
+      };
+      const drawModal = () => {
+        const [vw, vh] = sizes[vp];
+        xpModal.style.display = 'flex';
+          const pvBg = U.effectiveBackdrop(el);
+          const pvHex = pvBg ? U.toHex(pvBg, false) : '#1e293b';
+          xpModal.innerHTML = `<div class="pl-modal-card" style="width:min(1040px,95vw)">
+          <div class="pl-sp-sec-title"><span>Export Live Preview · ${vp} ${vw}×${vh} (${Math.round(zoom*100)}%)</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${['phone','tablet','desktop'].map(k => `<button class="pl-btn ${vp===k?'pl-btn-primary':''}" data-xpm-vp="${k}">${k}</button>`).join('')}
+              <button class="pl-btn" id="pl-xpm-out">−</button>
+              <button class="pl-btn" id="pl-xpm-in">+</button>
+              <button class="pl-btn" id="pl-xpm-close">✕</button>
+            </div>
+          </div>
+          <div style="overflow:auto;max-height:74vh;background:#1e293b;padding:12px;border-radius:10px">
+            <iframe id="pl-xpm-frame" style="width:${vw}px;height:${vh}px;border:0;transform:scale(${zoom});transform-origin:0 0;background:${pvHex}"></iframe>
+          </div>
+        </div>`;
+        lastExport.renderIntoIframe(xpModal.querySelector('#pl-xpm-frame'));
+        xpModal.querySelector('#pl-xpm-close').addEventListener('click', () => { xpModal.style.display = 'none'; });
+        xpModal.querySelectorAll('[data-xpm-vp]').forEach(b => b.addEventListener('click', () => { vp = b.dataset.xpmVp; drawModal(); }));
+        xpModal.querySelector('#pl-xpm-out').addEventListener('click', () => { zoom = U.clamp(zoom - 0.15, 0.25, 2); drawModal(); });
+        xpModal.querySelector('#pl-xpm-in').addEventListener('click', () => { zoom = U.clamp(zoom + 0.15, 0.25, 2); drawModal(); });
+      };
+      drawModal();
+    });
+    body.querySelectorAll('[data-xp-fmt]').forEach(b => b.addEventListener('click', () => {
+      S.exportFmt = b.dataset.xpFmt;
+      try { chrome.storage.local.set({ pl_export_fmt: S.exportFmt }); } catch (_) {}
+      renderElementTab(body);
+    }));
+    body.querySelector('#pl-xp-copy')?.addEventListener('click', () => { U.copyText(lastExport.text(S.exportFmt)); showToast(`Copied ${S.exportFmt} code`); });
+    body.querySelector('#pl-xp-dl')?.addEventListener('click', () => {
+      const f = lastExport.file(S.exportFmt);
+      U.saveBlob(new Blob([f.text], { type: f.mime }), f.name);
+      showToast(`Saved ${f.name}`);
+    });
+    body.querySelector('#pl-xp-grant')?.addEventListener('click', async () => {
+      const prep = await window.PLExport.prepare(document);
+      U.sendMsg({ type: 'PL_REQUEST_HOSTS', origins: prep.needs, purpose: 'styles' });
+    });
+  }
+
+  function detectTech() {
+    const urls = [...document.querySelectorAll('script[src], link[href]')].map(n => (n.src || n.href || '').toLowerCase());
+    performance.getEntriesByType('resource').forEach(e => urls.push(e.name.toLowerCase()));
+    const has = sub => urls.some(u => u.includes(sub));
+    const found = [];
+    if (document.getElementById('__NEXT_DATA__') || document.getElementById('__next') || has('/_next/')) found.push('Next.js');
+    if (found.includes('Next.js') || document.querySelector('[data-reactroot]') || has('react-dom')) found.push('React');
+    if (document.querySelector('[data-v-app]') || has('/vue.') || has('/vue@')) found.push('Vue.js');
+    if (document.querySelector('[ng-version],[ng-app]')) found.push('Angular');
+    if (has('tailwind') || getComputedStyle(document.documentElement).getPropertyValue('--tw-ring-offset-width')) found.push('Tailwind CSS');
+    if (document.querySelector('meta[name="generator"][content*="WordPress"]') || has('wp-content')) found.push('WordPress');
+    if (has('google-analytics') || has('googletagmanager')) found.push('Google Analytics');
+    if (has('cloudflare') || has('/cdn-cgi/')) found.push('Cloudflare');
+    if (has('hubspot') || has('hs-scripts')) found.push('HubSpot');
+    if (has('adsbygoogle') || has('doubleclick.net')) found.push('Google Ads');
+    if (has('core-js')) found.push('core-js');
+    return found;
+  }
+
+  async function renderPageTab(body) {
+    if (S.pageView === 'overview') {
+      const getMeta = sel => document.querySelector(sel)?.getAttribute('content') || '';
+      const ogImg = getMeta('meta[property="og:image:secure_url"]') || getMeta('meta[property="og:image"]') || getMeta('meta[name="twitter:image"]');
+      const ogTitle = getMeta('meta[property="og:title"]') || getMeta('meta[name="twitter:title"]') || document.title;
+      const ogDesc = getMeta('meta[property="og:description"]') || getMeta('meta[name="description"]') || getMeta('meta[name="twitter:description"]');
+      const socialCards = [
+        { key: 'Facebook', img: getMeta('meta[property="og:image:secure_url"]') || getMeta('meta[property="og:image"]'), title: getMeta('meta[property="og:title"]') || document.title, desc: getMeta('meta[property="og:description"]') || getMeta('meta[name="description"]') },
+        { key: 'LinkedIn', img: getMeta('meta[property="og:image:secure_url"]') || getMeta('meta[property="og:image"]'), title: getMeta('meta[property="og:title"]') || document.title, desc: getMeta('meta[property="og:description"]') || getMeta('meta[name="description"]') },
+        { key: 'X', img: getMeta('meta[name="twitter:image"]') || getMeta('meta[property="og:image"]'), title: getMeta('meta[name="twitter:title"]') || getMeta('meta[property="og:title"]') || document.title, desc: getMeta('meta[name="twitter:description"]') || getMeta('meta[property="og:description"]') || getMeta('meta[name="description"]') }
+      ];
+      const metaBlock = [
+        `<title>${document.title}</title>`,
+        getMeta('meta[name="description"]') ? `<meta name="description" content="${getMeta('meta[name="description"]')}">` : '/* description missing */',
+        document.querySelector('link[rel="canonical"]')?.href ? `<link rel="canonical" href="${document.querySelector('link[rel="canonical"]').href}">` : '/* canonical missing */',
+        getMeta('meta[property="og:title"]') ? `<meta property="og:title" content="${getMeta('meta[property="og:title"]')}">` : '',
+        getMeta('meta[property="og:image"]') ? `<meta property="og:image" content="${getMeta('meta[property="og:image"]')}">` : ''
+      ].filter(Boolean).join('\n');
+
+      const res = performance.getEntriesByType('resource');
+      const buckets = { doc: 0, img: 0, script: 0, style: 0, font: 0, other: 0 };
+      const nav = performance.getEntriesByType('navigation')[0];
+      buckets.doc = nav ? (nav.transferSize || nav.encodedBodySize || 0) : document.documentElement.outerHTML.length;
+      for (const e of res) {
+        const sz = e.transferSize || e.encodedBodySize || e.decodedBodySize || 0;
+        const t = e.initiatorType;
+        if (t === 'img' || /\.(png|jpe?g|webp|svg|gif|avif)(\?|$)/i.test(e.name)) buckets.img += sz;
+        else if (t === 'script' || /\.m?js(\?|$)/i.test(e.name)) buckets.script += sz;
+        else if (t === 'css' || /\.css(\?|$)/i.test(e.name)) buckets.style += sz;
+        else if (/\.(woff2?|ttf|otf)(\?|$)/i.test(e.name)) buckets.font += sz;
+        else buckets.other += sz;
+      }
+      const totalBytes = Object.values(buckets).reduce((a, b) => a + b, 0) || 1;
+      const bColors = { doc: '#f87171', img: '#fb923c', script: '#fbbf24', style: '#60a5fa', font: '#34d399', other: '#94a3b8' };
+      const tech = detectTech();
+      body.innerHTML = `
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Social Preview</span><span style="color:#94a3b8;font-size:10px">Facebook · LinkedIn · X</span></div>
+          <div class="pl-social-grid">${socialCards.map((c, i) => `
+            <div class="pl-social-card">
+              <div class="pl-social-head">${U.escHtml(c.key)}</div>
+              ${c.img ? `<img src="${U.escAttr(c.img)}" alt="${U.escAttr(c.key)} preview" loading="lazy">` : '<div class="pl-social-empty">No image meta</div>'}
+              <strong>${U.escHtml(c.title)}</strong>
+              <span>${U.escHtml(c.desc || 'No description meta')}</span>
+              <button class="pl-btn" data-social-img="${i}" ${c.img ? '' : 'disabled'}>Copy image</button>
+            </div>`).join('')}</div>
+        </div>
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Page Weight</span><span>${(totalBytes / 1024).toFixed(1)} KB (${res.length} files)</span></div>
+          <div class="pl-weight-bar">${Object.entries(buckets).filter(([,v])=>v>0).map(([k,v])=>`<div title="${k}: ${(v/1024).toFixed(1)}KB" style="width:${Math.max(2, (v/totalBytes)*100)}%;background:${bColors[k]}"></div>`).join('')}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:10px;color:#94a3b8">${Object.entries(buckets).filter(([,v])=>v>0).map(([k,v])=>`<span><span class="pl-swatch" style="background:${bColors[k]}"></span>${k} ${(v/1024).toFixed(0)}K</span>`).join('')}</div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px">${tech.map(t => `<span class="pl-badge">${U.escHtml(t)}</span>`).join('') || '<span style="color:#94a3b8">No signatures matched</span>'}</div>
+        </div>
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Meta Tags</span><button class="pl-btn" id="pl-copy-meta">Copy</button></div>
+          <pre class="pl-code">${U.escHtml(metaBlock)}</pre>
+        </div>`;
+      body.querySelector('#pl-copy-meta')?.addEventListener('click', () => { U.copyText(metaBlock); showToast('Copied meta tags'); });
+      body.querySelectorAll('[data-social-img]').forEach(b => b.addEventListener('click', async () => {
+        const c = socialCards[Number(b.dataset.socialImg)];
+        if (!c || !c.img) return;
+        try {
+          const r = await fetch(c.img, { mode: 'cors', credentials: 'omit' });
+          const blob = await r.blob();
+          const bmp = await createImageBitmap(blob);
+          const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+          cv.getContext('2d').drawImage(bmp, 0, 0);
+          const png = await new Promise(res => cv.toBlob(res, 'image/png'));
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+          showToast(`Copied ${c.key} image as PNG`);
+        } catch (_) {
+          await U.copyText(c.img);
+          showToast(`Copied ${c.key} image URL`);
+        }
+      }));
+      return;
+    }
+
+    if (S.pageView === 'colors') {
+      const seen = new Map();
+      const els = document.body.getElementsByTagName('*');
+      for (let i = 0; i < Math.min(els.length, 4000) && seen.size < 36; i++) {
+        const el = els[i];
+        if (U.isOwnUi(el)) continue;
+        const cs = getComputedStyle(el);
+        for (const raw of [cs.color, cs.backgroundColor, parseFloat(cs.borderTopWidth) > 0 ? cs.borderTopColor : null]) {
+          const c = U.parseColor(raw);
+          if (!c || c.a <= 0.02) continue;
+          const hex = U.toHex(c);
+          if (!seen.has(hex)) seen.set(hex, { hex, c, name: U.colorName(c) });
+        }
+      }
+      const list = [...seen.values()];
+      body.innerHTML = `
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Page Palette (${list.length})</span><button class="pl-btn pl-btn-primary" id="pl-open-dmd">Get DESIGN.md</button></div>
+          <div class="pl-swatch-grid">${list.map(it => `<button class="pl-swatch-tile" data-hex="${it.hex}" title="${U.escAttr(it.name)}"><span class="pl-swatch-chip" style="background:${it.hex}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>${it.hex}</strong><br><span style="color:#94a3b8;font-size:9.5px">${it.name}</span></span></button>`).join('')}</div>
+          ${(() => {
+            const SHADES = [50,100,200,300,400,500,600,700,800,900,950];
+            const slices = new Map();
+            for (const it of list) {
+              const c = U.parseColor(it.hex); if (!c) continue;
+              const r = c.r / 255, g = c.g / 255, b = c.b / 255;
+              const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+              const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+              let h = 0;
+              if (d) { if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60; else if (mx === g) h = ((b - r) / d + 2) * 60; else h = ((r - g) / d + 4) * 60; }
+              const bucket = s < 0.08 ? -1 : Math.floor(h / 20);
+              const shadeIdx = U.clamp(Math.round((1 - l) * (SHADES.length - 1)), 0, SHADES.length - 1);
+              const row = slices.get(bucket) || new Array(SHADES.length).fill(null);
+              if (!row[shadeIdx]) row[shadeIdx] = it.hex;
+              slices.set(bucket, row);
+            }
+            const rowsHtml = [...slices.entries()].sort((a, b) => a[0] - b[0]).map(([b, row]) => {
+              const lbl = b < 0 ? 'Neutral' : `${b * 20}°`;
+              return `<div style="display:grid;grid-template-columns:46px repeat(11,1fr);gap:2px;align-items:center"><span style="font-size:9px;color:#94a3b8">${lbl}</span>${row.map((hex, si) => hex ? `<button data-hex="${hex}" title="${lbl} ${SHADES[si]}: ${hex}" style="height:14px;border-radius:3px;border:1px solid rgba(255,255,255,0.12);background:${hex};cursor:pointer;padding:0"></button>` : `<span style="height:14px;border-radius:3px;background:rgba(255,255,255,0.03)"></span>`).join('')}</div>`;
+            }).join('');
+            return `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:11px;color:#93c5fd">18-Hue × Shade Matrix (50–950)</summary><div style="display:flex;flex-direction:column;gap:3px;margin-top:6px"><div style="display:grid;grid-template-columns:46px repeat(11,1fr);gap:2px;font-size:8px;color:#64748b;text-align:center"><span></span>${SHADES.map(sh => `<span>${sh}</span>`).join('')}</div>${rowsHtml}</div></details>`;
+          })()}
+          <div style="display:flex;gap:6px">
+            <select id="pl-pal-fmt" class="pl-btn" style="background:#1e293b;color:#f8fafc;flex:1">
+              <option value="css">CSS Variables</option>
+              <option value="tailwind4">Tailwind v4 (@theme)</option>
+              <option value="tailwind3">Tailwind v3</option>
+              <option value="json">W3C Design Tokens JSON</option>
+              <option value="figma">Figma Swatches SVG</option>
+            </select>
+            <button class="pl-btn pl-btn-primary" id="pl-copy-all-vars">Copy</button>
+          </div>
+        </div>`;
+      body.querySelectorAll('[data-hex]').forEach(b => b.addEventListener('click', () => { U.copyText(b.dataset.hex); showToast(`Copied ${b.dataset.hex}`); }));
+      body.querySelector('#pl-copy-all-vars')?.addEventListener('click', () => {
+        const fmt = body.querySelector('#pl-pal-fmt').value;
+        U.copyText(U.paletteToCode(list, fmt));
+        showToast(`Copied ${fmt} palette`);
+      });
+      body.querySelector('#pl-open-dmd')?.addEventListener('click', openDesignMdModal);
+      return;
+    }
+
+    if (S.pageView === 'fonts') {
+      const fams = new Map();
+      const els = document.body.getElementsByTagName('*');
+      for (let i = 0; i < Math.min(els.length, 12000); i++) {
+        const el = els[i];
+        if (U.isOwnUi(el) || el.tagName === 'SVG') continue;
+        let hasText = false;
+        for (const ch of el.childNodes) if (ch.nodeType === 3 && ch.textContent.trim()) { hasText = true; break; }
+        if (!hasText) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || !el.getClientRects().length) continue;
+        const name = U.estimateFontFamily(cs, el.textContent);
+        if (!name) continue;
+        const cur = fams.get(name) || { name, weights: new Set(), count: 0 };
+        cur.weights.add(cs.fontWeight); cur.count++;
+        fams.set(name, cur);
+      }
+      const list = [...fams.values()].sort((a, b) => b.count - a.count).slice(0, 50);
+      const gfRes = await U.sendMsg({ type: 'PL_GOOGLE_FONTS', names: list.map(f => f.name) });
+      const gfMap = (gfRes && gfRes.found) || {};
+      body.innerHTML = `<div class="pl-sp-sec"><div class="pl-sp-sec-title"><span>Fonts (${list.length})</span><button class="pl-btn" id="pl-clear-track">Clear Track</button></div><p>Estimated from font metrics. Individual glyphs may use fallbacks.</p>` +
+        list.map((f, idx) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)">
+            <div><strong>${U.escHtml(f.name)}</strong> ${gfMap[f.name] ? '<span class="pl-badge">Google</span>' : ''}<div style="color:#94a3b8;font-size:10.5px">${f.count} nodes · w: ${[...f.weights].sort().join(', ')}</div></div>
+            <div style="display:flex;gap:4px">
+              <button class="pl-btn" data-track="${U.escAttr(f.name)}">Track</button>
+              <button class="pl-btn" data-fdet="${idx}">Details</button>
+            </div>
+          </div>`).join('') + '</div>';
+      body.querySelectorAll('[data-track]').forEach(b => b.addEventListener('click', () => trackFont(b.dataset.track)));
+      body.querySelector('#pl-clear-track')?.addEventListener('click', clearFontTrack);
+      body.querySelectorAll('[data-fdet]').forEach(b => b.addEventListener('click', () => {
+        const f = list[Number(b.dataset.fdet)];
+        const gfName = gfMap[f.name];
+        const link = gfName
+          ? `https://fonts.google.com/specimen/${encodeURIComponent(gfName).replace(/%20/g,'+')}`
+          : `https://www.google.com/search?q=${encodeURIComponent(`"${f.name}" font`)}`;
+        fontModal.style.display = 'flex';
+        const glyphs = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%&*()_+-=[]{}|;:,.<>?/';
+        const ffRules = [];
+        try {
+          for (const sh of [...document.styleSheets, ...(document.adoptedStyleSheets || [])]) {
+            let rs; try { rs = sh.cssRules; } catch (_) { continue; }
+            for (const ru of rs || []) {
+              if (ru.type === 5 && (ru.style.fontFamily || '').toLowerCase().includes(f.name.toLowerCase())) {
+                ffRules.push(`@font-face {\n  font-family: ${ru.style.fontFamily};\n  font-weight: ${ru.style.fontWeight || 'normal'};\n  font-style: ${ru.style.fontStyle || 'normal'};\n  font-display: ${ru.style.fontDisplay || 'auto'};\n}`);
+              }
+            }
+          }
+        } catch (_) {}
+        fontModal.innerHTML = `<div class="pl-modal-card">
+          <div class="pl-sp-sec-title"><span>${U.escHtml(f.name)}</span><button class="pl-btn" id="pl-fm-close">✕</button></div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="pl-btn pl-btn-primary" data-fmtab="type">Type</button>
+            <button class="pl-btn" data-fmtab="glyphs">Glyphs</button>
+            <button class="pl-btn" data-fmtab="styles">Styles (${ffRules.length})</button>
+            <a class="pl-btn pl-btn-primary" style="margin-left:auto" href="${link}" target="_blank" rel="noopener">${gfName ? 'Open in Google Fonts' : 'Search Font'}</a>
+          </div>
+          <div id="pl-fm-type">
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+              <input id="pl-fm-sz" type="range" min="12" max="140" value="36" style="flex:1">
+              <span id="pl-fm-szv">36px</span>
+            </div>
+            <div id="pl-fm-prev" contenteditable="true" style="font-family:'${U.escAttr(f.name)}',sans-serif;font-size:36px;padding:12px;border-radius:8px;background:rgba(255,255,255,0.04);min-height:90px">The quick brown fox jumps over the lazy dog 0123456789</div>
+          </div>
+          <div id="pl-fm-glyphs" style="display:none;grid-template-columns:repeat(auto-fill,minmax(30px,1fr));gap:4px;max-height:240px;overflow:auto;font-family:'${U.escAttr(f.name)}',sans-serif">
+            ${[...glyphs].map(ch => `<div style="display:grid;place-items:center;height:30px;border-radius:6px;background:rgba(255,255,255,0.05);font-size:15px">${U.escHtml(ch)}</div>`).join('')}
+          </div>
+          <pre id="pl-fm-styles" class="pl-code" style="display:none;max-height:240px">${U.escHtml(ffRules.length ? ffRules.join('\n\n') : `/* No readable @font-face rules found for ${f.name} */\n/* Weights observed on page: ${[...f.weights].sort().join(', ')} */`)}</pre>
+          <div style="color:#94a3b8;font-size:11.5px">Weights used: ${[...f.weights].sort().join(', ')} · Nodes: ${f.count}</div>
+        </div>`;
+        fontModal.querySelector('#pl-fm-close').addEventListener('click', () => { fontModal.style.display = 'none'; });
+        fontModal.querySelectorAll('[data-fmtab]').forEach(tb => tb.addEventListener('click', () => {
+          const id = tb.dataset.fmtab;
+          fontModal.querySelectorAll('[data-fmtab]').forEach(x => x.classList.toggle('pl-btn-primary', x === tb));
+          fontModal.querySelector('#pl-fm-type').style.display = id === 'type' ? 'block' : 'none';
+          fontModal.querySelector('#pl-fm-glyphs').style.display = id === 'glyphs' ? 'grid' : 'none';
+          fontModal.querySelector('#pl-fm-styles').style.display = id === 'styles' ? 'block' : 'none';
+        }));
+        fontModal.querySelector('#pl-fm-sz').addEventListener('input', e => {
+          fontModal.querySelector('#pl-fm-prev').style.fontSize = `${e.target.value}px`;
+          fontModal.querySelector('#pl-fm-szv').textContent = `${e.target.value}px`;
+        });
+      }));
+      return;
+    }
+
+    if (S.pageView === 'media') {
+      const imgs = U.collectPageAssets();
+      body.innerHTML = `
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Media (${imgs.length})</span><button class="pl-btn pl-btn-primary" id="pl-zip-media">Download ZIP</button></div>
+          <p>Includes CSS background images. Up to 300 assets per scan.</p>
+          <div class="pl-asset-grid">${imgs.map((a, idx) => `
+            <div class="pl-asset-card">
+              <img data-prev="${idx}" src="${U.escAttr(a.type==='VIDEO'?(a.poster||''):a.url)}" alt="" style="cursor:pointer">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <span class="pl-badge">${a.hidden ? 'Hidden' : a.type}</span>
+                <button class="pl-btn" data-download-asset="${idx}">Save</button>
+                ${a.type === 'SVG' ? `<button class="pl-btn" data-cp-svg="${idx}">SVG</button>` : ''}
+              </div>
+            </div>`).join('')}
+          </div>
+        </div>`;
+      body.querySelectorAll('[data-prev]').forEach(im => im.addEventListener('click', () => {
+        const a = imgs[Number(im.dataset.prev)];
+        assetModal.style.display = 'flex';
+        assetModal.innerHTML = `<div class="pl-modal-card">
+          <div class="pl-sp-sec-title"><span>${U.escHtml(a.name || U.realFileName(a.url))}</span><button class="pl-btn" id="pl-am-close">✕</button></div>
+          ${a.type==='VIDEO' ? `<video src="${U.escAttr(a.url)}" controls style="max-height:60vh;width:100%"></video>` : `<img src="${U.escAttr(a.url)}" style="max-height:60vh;object-fit:contain;background:#07090e;border-radius:8px">`}
+        </div>`;
+        assetModal.querySelector('#pl-am-close').addEventListener('click', () => { assetModal.style.display = 'none'; });
+      }));
+      body.querySelectorAll('[data-cp-svg]').forEach(b => b.addEventListener('click', () => { U.copyText(imgs[Number(b.dataset.cpSvg)].raw); showToast('Copied SVG'); }));
+      async function assetFile(a, idx) {
+        if (a.type === 'SVG') return { name: a.name, blob: new Blob([a.raw], { type: 'image/svg+xml' }) };
+        let blob;
+        try {
+          const r = await fetch(a.url, { mode: 'cors', credentials: 'omit' });
+          if (!r.ok) throw new Error('Asset could not be downloaded');
+          blob = await r.blob();
+        } catch (err) {
+          const result = await U.sendMsg({ type: 'PL_IMG_FETCH', url: a.url });
+          if (!result?.ok || !result.data) throw err;
+          blob = await (await fetch(result.data)).blob();
+        }
+        const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/gif': 'gif', 'video/mp4': 'mp4' })[blob.type.split(';')[0]] || 'bin';
+        return { name: a.name || U.realFileName(a.url, `asset-${idx + 1}.${ext}`), blob };
+      }
+      body.querySelectorAll('[data-download-asset]').forEach(b => b.addEventListener('click', async () => {
+        const idx = Number(b.dataset.downloadAsset);
+        try { const file = await assetFile(imgs[idx], idx); await U.saveBlob(file.blob, file.name); showToast('Asset saved'); }
+        catch (_) { showToast('This asset could not be downloaded'); }
+      }));
+      body.querySelector('#pl-zip-media')?.addEventListener('click', async () => {
+        showToast('Packing ZIP…', 4000);
+        const files = [];
+        for (let i = 0; i < imgs.length; i++) {
+          const a = imgs[i];
+          try { files.push(await assetFile(a, i)); } catch (_) {}
+        }
+        if (!files.length) { showToast('No readable assets to zip'); return; }
+        await U.saveBlob(await U.buildZip(files), `${location.hostname}-media.zip`);
+        showToast(`Saved ${files.length} of ${imgs.length} files in ZIP`);
+      });
+      return;
+    }
+
+    if (S.pageView === 'anims') {
+      const anims = [];
+      const seen = new Set();
+      const grab = () => {
+        (document.getAnimations ? document.getAnimations() : []).forEach(a => {
+          if (anims.length >= 60) return;
+          const el = a.effect && a.effect.target;
+          if (!el || U.isOwnUi(el)) return;
+          const r = el.getBoundingClientRect();
+          if (r.width < 24 && r.height < 24) return;
+          const timing = a.effect.getComputedTiming ? a.effect.getComputedTiming() : {};
+          const name = a.animationName || a.id || 'WAAPI';
+          const dur = Number(timing.duration) || 0;
+          const delay = Number(timing.delay) || 0;
+          // Filter out slideshow timer bars (thin & >= 2.5s) and tiny spinners
+          if (Math.min(r.width, r.height) <= 6 && dur >= 2500) return;
+          if (Math.max(r.width, r.height) < 32 && timing.iterations === Infinity && /spin|rotat|turn/i.test(name)) return;
+          const sigKey = `${el.parentElement ? el.parentElement.tagName : 'root'}:${name}:${dur}`;
+          const elKey = `${sigKey}:${el.getAttribute('class') || ''}:${Math.round(r.top)}:${Math.round(r.left)}`;
+          if (seen.has(elKey)) return;
+          seen.add(elKey);
+          const kfs = a.effect.getKeyframes ? a.effect.getKeyframes() : [];
+          const cs = getComputedStyle(el);
+          const vars = {};
+          const mVars = [...new Set((JSON.stringify(kfs).match(/--[\w-]+/g) || []))].slice(0, 8);
+          mVars.forEach(vn => { const vv = cs.getPropertyValue(vn).trim(); if (vv) vars[vn] = vv; });
+          const existing = anims.find(x => x.sigKey === sigKey && x.elParent === el.parentElement);
+          if (existing) {
+            existing.members++;
+            existing.delays.push(delay);
+            return;
+          }
+          anims.push({
+            sigKey, el, elParent: el.parentElement, members: 1, delays: [delay],
+            tag: U.selectorOf(el), name, duration: dur,
+            easing: timing.easing || 'linear', iterations: timing.iterations,
+            timeline: a.timeline && a.timeline !== document.timeline ? 'scroll-linked' : 'time',
+            kfs, vars
+          });
+        });
+      };
+      grab();
+      const cards = anims.slice(0, 30);
+      const staggerOf = a => {
+        if (a.members < 2) return '';
+        const ds = [...a.delays].sort((x, y) => x - y);
+        const diffs = [];
+        for (let i = 1; i < ds.length; i++) diffs.push(Math.round(ds[i] - ds[i - 1]));
+        if (diffs.every(d => d === 0)) return `${a.members}× simultaneous`;
+        if (diffs.every(d => Math.abs(d - diffs[0]) <= 10)) return `${a.members}× staggered (+${diffs[0]}ms)`;
+        return `${a.members}× staggered`;
+      };
+      body.innerHTML = `<div class="pl-sp-sec"><div class="pl-sp-sec-title"><span>Animations (${cards.length}/30)</span><div style="display:flex;gap:4px"><button class="pl-btn" id="pl-pa-scan">Scan Page</button><button class="pl-btn pl-btn-primary" id="pl-pa-all">Copy All</button></div></div>` +
+        (cards.length ? cards.map((a, i) => `
+          <div data-pacard="${i}" style="padding:7px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);cursor:pointer">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong>${U.escHtml(a.name)}</strong><button class="pl-btn" data-pa="${i}">Copy AI</button></div>
+            <div style="color:#94a3b8;font-size:10.5px">${U.escHtml(a.tag)} · ${a.duration}ms · ${U.escHtml(a.easing)}${a.timeline === 'scroll-linked' ? ' · scroll' : ''}${staggerOf(a) ? ` · ${staggerOf(a)}` : ''}</div>
+          </div>`).join('') : '<p style="margin:0;color:#94a3b8">No active animations visible yet. Click "Scan Page" to sweep behind a frozen screenshot.</p>') + '</div>';
+      const briefOf = a => {
+        const stag = staggerOf(a);
+        const varBlock = Object.keys(a.vars).length ? `\n### CSS variables\n${Object.entries(a.vars).map(([k,v])=>`- \`${k}: ${v}\``).join('\n')}` : '';
+        return `# Animation: ${a.name}\n- Element: \`${a.tag}\`\n- Trigger: \`${a.timeline}\`\n- Duration: \`${a.duration}ms\`\n- Easing: \`${a.easing}\`\n- Iterations: \`${a.iterations}\`${stag ? `\n- Grouping: \`${stag}\`` : ''}\n\`\`\`json\n${JSON.stringify(a.kfs, null, 2)}\n\`\`\`${varBlock}`;
+      };
+      body.querySelectorAll('[data-pacard]').forEach(card => {
+        const a = cards[Number(card.dataset.pacard)];
+        card.addEventListener('pointerenter', () => {
+          if (!a.el || !a.el.isConnected) return;
+          const r = a.el.getBoundingClientRect();
+          paHover.style.cssText = `display:block;left:${r.left - 2}px;top:${r.top - 2}px;width:${r.width + 4}px;height:${r.height + 4}px;`;
+        });
+        card.addEventListener('pointerleave', () => { paHover.style.display = 'none'; });
+        card.addEventListener('click', e => {
+          if (e.target.closest('[data-pa]') || !a.el || !a.el.isConnected) return;
+          a.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          setTimeout(() => {
+            const r = a.el.getBoundingClientRect();
+            paSpot.style.cssText = `display:block;left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px;`;
+            setTimeout(() => { paSpot.style.display = 'none'; }, 2400);
+          }, 300);
+        });
+      });
+      body.querySelectorAll('[data-pa]').forEach(b => b.addEventListener('click', () => { U.copyText(briefOf(cards[Number(b.dataset.pa)])); showToast('Copied animation brief'); }));
+      body.querySelector('#pl-pa-all')?.addEventListener('click', () => { U.copyText(cards.map(briefOf).join('\n\n---\n\n')); showToast('Copied all animations'); });
+      body.querySelector('#pl-pa-scan')?.addEventListener('click', async () => {
+        const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'jpeg', quality: 85 });
+        let freeze = null;
+        if (shot && shot.url) {
+          freeze = mk('img', 'pl-anim-freeze'); freeze.src = shot.url; document.documentElement.appendChild(freeze);
+        }
+        const hideSb = mk('style'); hideSb.textContent = 'html{scrollbar-color:transparent transparent!important}html::-webkit-scrollbar{display:none!important}';
+        document.head.appendChild(hideSb);
+        let aborted = false;
+        const onUser = e => { if (e.isTrusted && !U.isOwnUi(e.target)) aborted = true; };
+        ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(ev => window.addEventListener(ev, onUser, { capture: true, passive: true }));
+        const y0 = window.scrollY;
+        const step = Math.max(300, Math.round(window.innerHeight * 0.9));
+        try {
+          for (let y = 0; y <= document.documentElement.scrollHeight && !aborted; y += step) {
+            window.scrollTo({ top: y, behavior: 'instant' });
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            await U.sleep(45);
+            grab();
+          }
+          window.scrollTo({ top: y0, behavior: 'instant' });
+          let stable = 0, lastY = -1;
+          for (let i = 0; i < 15 && stable < 3; i++) {
+            await U.sleep(40);
+            if (Math.abs(window.scrollY - lastY) <= 1) stable++; else stable = 0;
+            lastY = window.scrollY;
+            window.scrollTo({ top: y0, behavior: 'instant' });
+          }
+        } finally {
+          ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(ev => window.removeEventListener(ev, onUser, true));
+          hideSb.remove();
+          if (freeze) freeze.remove();
+        }
+        showToast(aborted ? `Scan stopped — found ${anims.length} group(s)` : `Scanned page — found ${anims.length} group(s)`);
+        renderPageTab(body);
+      });
+    }
+  }
+
+  let fontTrackTargets = [];
+  let fontTrackIdx = 0;
+  function clearFontTrack() {
+    fontBoxes.forEach(b => b.remove());
+    fontBoxes = [];
+    fontTrackTargets = [];
+    fontTrackBar.style.display = 'none';
+  }
+  function focusTracked(idx) {
+    if (!fontTrackTargets.length) return;
+    fontTrackIdx = (idx + fontTrackTargets.length) % fontTrackTargets.length;
+    const el = fontTrackTargets[fontTrackIdx];
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const counter = fontTrackBar.querySelector('#pl-ft-cnt');
+    if (counter) counter.textContent = `${fontTrackIdx + 1} / ${fontTrackTargets.length}`;
+    const r = el.getBoundingClientRect();
+    paSpot.style.display = 'block';
+    paSpot.style.cssText = `display:block;left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px;`;
+    setTimeout(() => { paSpot.style.display = 'none'; }, 1600);
+  }
+  function trackFont(family) {
+    clearFontTrack();
+    const els = document.body.getElementsByTagName('*');
+    for (let i = 0; i < els.length && fontBoxes.length < 300; i++) {
+      const el = els[i];
+      if (U.isOwnUi(el)) continue;
+      const cs = getComputedStyle(el);
+      for (const ch of el.childNodes) {
+        if (ch.nodeType === 3 && ch.textContent.trim()) {
+          if (U.estimateFontFamily(cs, el.textContent).toLowerCase() !== family.toLowerCase()) continue;
+          fontTrackTargets.push(el);
+          const rg = document.createRange(); rg.selectNodeContents(ch);
+          for (const rc of rg.getClientRects()) {
+            const box = mk('div', '', 'pl-font-box');
+            box.style.cssText = `left:${rc.left}px;top:${rc.top}px;width:${rc.width}px;height:${rc.height}px;`;
+            document.documentElement.appendChild(box);
+            fontBoxes.push(box);
+          }
+          break;
+        }
+      }
+    }
+    if (!fontTrackTargets.length) { showToast(`No text runs found for ${family}`); return; }
+    fontTrackBar.style.display = 'inline-flex';
+    fontTrackBar.innerHTML = `<span>${U.escHtml(family)}</span><span id="pl-ft-cnt" style="color:#c4b5fd">1 / ${fontTrackTargets.length}</span><button class="pl-btn" id="pl-ft-prev">↑</button><button class="pl-btn" id="pl-ft-next">↓</button><button class="pl-btn" id="pl-ft-close">✕</button>`;
+    fontTrackBar.querySelector('#pl-ft-prev').onclick = () => focusTracked(fontTrackIdx - 1);
+    fontTrackBar.querySelector('#pl-ft-next').onclick = () => focusTracked(fontTrackIdx + 1);
+    fontTrackBar.querySelector('#pl-ft-close').onclick = clearFontTrack;
+  }
+
+  async function openDesignMdModal() {
+    if (!window.PLDesign) await U.sendMsg({ type: 'PL_LOAD_DESIGN' });
+    if (!window.PLDesign) { showToast('Failed to load DESIGN.md engine'); return; }
+    let model, md, tokens;
+    try {
+      model = window.PLDesign.extract();
+      md = window.PLDesign.markdown(model);
+      tokens = window.PLDesign.designTokens(model);
+    } catch (_) { showToast('Could not generate DESIGN.md on this page'); return; }
+    const previousFocus = document.activeElement;
+    const tabs = [['all', 'All'], ['colors', 'Colors'], ['typography', 'Fonts'], ['spacing', 'Spacing'],
+      ['rounded', 'Radius'], ['shadows', 'Shadows'], ['components', 'Components']];
+    const byteSize = new TextEncoder().encode(md).length;
+    dsModal.style.display = 'flex';
+    dsModal.innerHTML = `
+      <div class="pl-modal-card pl-design-card" role="dialog" aria-modal="true" aria-label="DESIGN.md">
+        <div class="pl-design-head">
+          <div><strong>DESIGN.md</strong><div class="pl-design-sub">${U.escHtml(model.siteName)} · ${(byteSize / 1024).toFixed(1)} KB</div></div>
+          <button class="pl-btn" id="pl-ds-close" aria-label="Close DESIGN.md">✕</button>
+        </div>
+        <div class="pl-design-tabs" role="tablist" aria-label="Design tokens">
+          ${tabs.map(([id, label], i) => `<button role="tab" id="pl-design-tab-${id}" aria-controls="pl-design-preview" data-design-tab="${id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${label}</button>`).join('')}
+        </div>
+        <div class="pl-design-preview" id="pl-design-preview" role="tabpanel" tabindex="0" aria-labelledby="pl-design-tab-all"></div>
+        <div class="pl-design-actions">
+          <button class="pl-btn pl-ds-all-btn" id="pl-ds-all">Download All Design (.zip)</button>
+          <button class="pl-btn pl-btn-primary" id="pl-ds-copy">Copy DESIGN.md</button>
+          <button class="pl-btn" id="pl-ds-dl">Download DESIGN.md</button>
+          <button class="pl-btn" id="pl-ds-zip">Tokens ZIP</button>
+        </div>
+        <div class="pl-design-status" role="status" aria-live="polite"></div>
+      </div>`;
+    const preview = dsModal.querySelector('.pl-design-preview');
+    const status = dsModal.querySelector('.pl-design-status');
+    const buttons = [...dsModal.querySelectorAll('[data-design-tab]')];
+    const esc = U.escHtml;
+    const row = (name, value, swatch = '') => `<div class="pl-design-row">${swatch}<span>${esc(name)}</span><code>${esc(value)}</code></div>`;
+    function selectTab(id, focus = false) {
+      preview.setAttribute('aria-labelledby', `pl-design-tab-${id}`);
+      for (const b of buttons) {
+        const selected = b.dataset.designTab === id;
+        b.setAttribute('aria-selected', String(selected));
+        b.tabIndex = selected ? 0 : -1;
+        if (selected && focus) b.focus();
+      }
+      if (id === 'all') preview.innerHTML = `<pre class="pl-code">${esc(md)}</pre>`;
+      else if (id === 'shadows') preview.innerHTML = model.shadows.length
+        ? model.shadows.map((v, i) => row(`Shadow ${i + 1}`, v)).join('') : '<p>No shadows detected.</p>';
+      else {
+        const values = tokens[id] || {};
+        preview.innerHTML = Object.keys(values).length ? Object.entries(values).map(([name, value]) => {
+          if (id === 'colors') return row(name, value, `<i class="pl-design-swatch" style="background:${esc(value)}"></i>`);
+          return row(name, typeof value === 'object' ? Object.entries(value).map(([k, v]) => `${k}: ${v}`).join(' · ') : value);
+        }).join('') : '<p>No tokens detected in this category.</p>';
+      }
+      preview.scrollTop = 0;
+    }
+    buttons.forEach((b, i) => {
+      b.onclick = () => selectTab(b.dataset.designTab);
+      b.onkeydown = e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const next = buttons[(i + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length];
+        selectTab(next.dataset.designTab, true);
+      };
+    });
+    selectTab('all');
+    const close = () => {
+      dsModal.style.display = 'none';
+      dsModal.onclick = null;
+      dsModal.onkeydown = null;
+      dsModal._plDesignClose = null;
+      if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+    };
+    dsModal._plDesignClose = close;
+    dsModal.onclick = e => { if (e.target === dsModal) close(); };
+    dsModal.onkeydown = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      if (e.key === 'Tab') {
+        const items = [...dsModal.querySelectorAll('button:not([disabled]), [tabindex="0"]')].filter(el => el.tabIndex >= 0);
+        if (e.shiftKey && document.activeElement === items[0]) { e.preventDefault(); items.at(-1).focus(); }
+        else if (!e.shiftKey && document.activeElement === items.at(-1)) { e.preventDefault(); items[0].focus(); }
+      }
+    };
+    dsModal.querySelector('#pl-ds-close').onclick = close;
+    dsModal.querySelector('#pl-ds-copy').onclick = async e => {
+      const button = e.currentTarget;
+      const ok = await U.copyText(md);
+      button.textContent = ok ? '✓ Copied' : 'Copy DESIGN.md';
+      status.textContent = ok ? 'DESIGN.md copied to clipboard.' : 'Copy failed. Select the text in All to copy it manually.';
+      if (!ok) selectTab('all');
+      else setTimeout(() => { button.textContent = 'Copy DESIGN.md'; }, 2200);
+    };
+    dsModal.querySelector('#pl-ds-dl').onclick = async e => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      status.textContent = 'Starting download…';
+      const result = await U.sendMsg({ type: 'PL_DOWNLOAD_DESIGN', text: md });
+      status.textContent = result && result.ok ? 'Download started. Check your browser downloads for DESIGN.md.'
+        : 'Download could not start. Try Copy DESIGN.md or reload the extension.';
+      button.disabled = false;
+    };
+    dsModal.querySelector('#pl-ds-all').onclick = async e => {
+      const button = e.currentTarget;
+      const origLabel = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Bundling…';
+      status.textContent = 'Consolidating DESIGN.md, tokens, CSS, swatches & layout into one ZIP…';
+      try {
+        let layoutJson = null;
+        try {
+          if (!window.PLFigma) await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
+          if (window.PLFigma && typeof window.PLFigma.captureLayoutJson === 'function') {
+            const cap = await window.PLFigma.captureLayoutJson(document.body);
+            if (cap && cap.json) layoutJson = cap.json;
+          }
+        } catch (_) {}
+        const res = await window.PLDesign.exportAllDesignZip(model, md, tokens, { layoutJson });
+        const kb = (res.sizeBytes / 1024).toFixed(1);
+        status.textContent = `Downloaded ${res.filename} (${res.fileCount} files · ${kb} KB)!`;
+        showToast(`Saved ${res.filename} (${res.fileCount} files)`, 3200);
+      } catch (err) {
+        status.textContent = `Bundle export failed: ${(err && err.message) || 'Unknown error'}`;
+      } finally {
+        button.disabled = false;
+        button.textContent = origLabel;
+      }
+    };
+    dsModal.querySelector('#pl-ds-zip').onclick = async () => {
+      try { await window.PLDesign.exportTokensZip(model); status.textContent = 'Token ZIP export requested.'; }
+      catch (_) { status.textContent = 'Token ZIP export failed.'; }
+    };
+    dsModal.querySelector('#pl-ds-close').focus();
+  }
+
+  // ── Responsive Mode ────────────────────────────────────────────
+  let respCaptureToken = 0;
+  let respCaptureCardEl = null;
+  let frameInspectState = null;
+  let frameMeasureOverlay = null;
+
+  function frameRectOnScreen(frame, rect) {
+    const f = frame.getBoundingClientRect();
+    const sx = f.width / Math.max(1, frame.clientWidth), sy = f.height / Math.max(1, frame.clientHeight);
+    return { left: f.left + rect.left * sx, right: f.left + rect.right * sx,
+      top: f.top + rect.top * sy, bottom: f.top + rect.bottom * sy };
+  }
+
+  function showFrameMeasurements(first, second) {
+    const sameFrame = first.frame === second.frame;
+    const a = first.el.getBoundingClientRect(), b = second.el.getBoundingClientRect();
+    const segments = U.measureRectGaps(sameFrame ? a : frameRectOnScreen(first.frame, a),
+      sameFrame ? b : frameRectOnScreen(second.frame, b));
+    if (frameMeasureOverlay) frameMeasureOverlay.remove();
+    const overlay = mk('div', '', 'pl-frame-measure-overlay');
+    frameMeasureOverlay = overlay;
+    overlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;';
+    const frame = first.frame, f = frame.getBoundingClientRect();
+    const sx = f.width / Math.max(1, frame.clientWidth), sy = f.height / Math.max(1, frame.clientHeight);
+    const project = (x, y) => sameFrame ? [f.left + x * sx, f.top + y * sy] : [x, y];
+    for (const seg of segments) {
+      const [x1, y1] = project(seg.x1, seg.y1), [x2, y2] = project(seg.x2, seg.y2);
+      const line = mk('div', '', 'pl-dist-line');
+      line.style.cssText = Math.abs(y2 - y1) < 0.1
+        ? `left:${Math.min(x1,x2)}px;top:${y1}px;width:${Math.abs(x2-x1)}px;height:2px;`
+        : `left:${x1}px;top:${Math.min(y1,y2)}px;width:2px;height:${Math.abs(y2-y1)}px;`;
+      const label = mk('div', '', 'pl-dist-label');
+      label.textContent = `${Math.round(seg.distance)}px${sameFrame ? '' : ' screen'}`;
+      label.style.left = `${(x1+x2)/2}px`; label.style.top = `${(y1+y2)/2}px`;
+      overlay.append(line, label);
+    }
+    document.documentElement.appendChild(overlay);
+    setTimeout(() => { overlay.remove(); if (frameMeasureOverlay === overlay) frameMeasureOverlay = null; }, 3500);
+    showToast(segments.length ? 'Edge distances shown' : 'Elements overlap or share an edge');
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise(resolve => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => resolve('');
+      r.readAsDataURL(blob);
+    });
+  }
+
+  function startRespCaptureCard(title) {
+    respCaptureToken++;
+    const token = respCaptureToken;
+    if (respCaptureCardEl) respCaptureCardEl.remove();
+    const card = mk('div', 'pl-resp-capture-card');
+    card.innerHTML = `<div class="pl-cap-head"><strong>${U.escHtml(title)}</strong><button data-cap-cancel>Cancel</button></div>
+      <div class="pl-cap-status">Capturing full pages…</div>`;
+    document.documentElement.appendChild(card);
+    respCaptureCardEl = card;
+    card.querySelector('[data-cap-cancel]').onclick = () => {
+      respCaptureToken++;
+      card.remove();
+      respCaptureCardEl = null;
+      showToast('Capture cancelled');
+    };
+    return { card, token, alive: () => respCaptureToken === token };
+  }
+
+  function finishRespCaptureCard(screens, files, ctx, title) {
+    if (!ctx.alive()) return;
+    const card = ctx.card;
+    card.innerHTML = `<div class="pl-cap-head"><strong>${U.escHtml(title)}</strong><button data-cap-close>✕</button></div>
+      <div class="pl-cap-grid">${screens.map(s => `<div class="pl-cap-shot"><img src="${U.escAttr(s.url)}" alt="${U.escAttr(s.label)}"><span>${U.escHtml(s.label)}</span></div>`).join('')}</div>
+      <div class="pl-cap-status">${screens.length} screen(s) · ${files.length} file(s)</div>
+      <div class="pl-cap-actions">
+        <button class="pl-cap-primary" data-cap-download>Download all</button>
+        <button data-cap-figma>Copy for Figma</button>
+      </div>`;
+    card.querySelector('[data-cap-close]').onclick = () => { card.remove(); if (respCaptureCardEl === card) respCaptureCardEl = null; };
+    card.querySelector('[data-cap-download]').onclick = async () => {
+      if (files.length === 1) { await U.saveBlob(files[0].blob, files[0].name); showToast(`Saved ${files[0].name}`); return; }
+      await U.saveBlob(await U.buildZip(files), `${location.hostname || 'screens'}-screens.zip`);
+      showToast(`Saved ${files.length} files in ZIP`);
+    };
+    card.querySelector('[data-cap-figma]').onclick = async () => {
+      const gap = 80;
+      let ox = 0;
+      const maxH = Math.max(1, ...screens.map(s => s.height));
+      const groups = screens.map(s => {
+        const g = `<g id="${U.escAttr(s.label)}"><image x="${Math.round(ox)}" y="0" width="${s.width}" height="${s.height}" href="${U.escAttr(s.url)}"/></g>`;
+        ox += s.width + gap;
+        return g;
+      });
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(ox - gap)}" height="${maxH}" viewBox="0 0 ${Math.round(ox - gap)} ${Math.round(maxH)}">${groups.join('')}</svg>`;
+      const ok = await U.copyText(svg);
+      showToast(ok ? `Copied ${screens.length} screen(s) for Figma` : 'Clipboard write failed');
+    };
+  }
+
+  async function openResponsive() {
+    S.respOpen = true;
+    frameInspectState = null;
+    await U.sendMsg({ type: 'PL_ALLOW_FRAMING' });
+    renderResponsive();
+    syncToolbar();
+    renderGrid();
+  }
+
+  function closeResponsive() {
+    S.respOpen = false;
+    frameInspectState = null;
+    if (frameMeasureOverlay) { frameMeasureOverlay.remove(); frameMeasureOverlay = null; }
+    respStage.style.display = 'none';
+    respStage.innerHTML = '';
+    if (respCaptureCardEl) { respCaptureCardEl.remove(); respCaptureCardEl = null; }
+    U.sendMsg({ type: 'PL_DISALLOW_FRAMING' });
+    syncToolbar();
+    renderGrid();
+  }
+
+  function responsiveDeviceIcon(d) {
+    const kind = d.width <= 500 ? 'phone' : (d.width <= 1100 ? 'tablet' : 'desktop');
+    const shape = kind === 'phone'
+      ? '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>'
+      : kind === 'tablet'
+        ? '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M11 18h2"/>'
+        : '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 20h8M12 17v3"/>';
+    return `<span class="pl-resp-icon" title="${kind}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">${shape}</svg></span>`;
+  }
+
+  function renderResponsive() {
+    const baseUrl = S.respUrl || location.href;
+    frameInspectState = null;
+    if (frameMeasureOverlay) { frameMeasureOverlay.remove(); frameMeasureOverlay = null; }
+    respStage.style.display = 'flex';
+    respStage.innerHTML = `
+      <div id="pl-resp-head">
+        <strong>Responsive</strong>
+        <input id="pl-resp-url" type="text" value="${U.escAttr(baseUrl)}" title="Navigate all devices (Enter)">
+        <button class="pl-btn" id="pl-resp-reload" title="Reload every device">Reload</button>
+        <select id="pl-resp-add" class="pl-btn" style="color:#f8fafc;background:#1e293b">
+          <option value="">+ Add Device…</option>
+          ${DEVICE_PRESETS.map(([n,w,h]) => `<option value="${n}|${w}|${h}">${n} (${w}×${h})</option>`).join('')}
+        </select>
+        <input id="pl-resp-cw" type="number" value="375" min="200" max="3840" title="Custom Width">
+        <input id="pl-resp-ch" type="number" value="667" min="200" max="3840" title="Custom Height">
+        <button class="pl-btn" id="pl-resp-cadd">+ Custom</button>
+        <button class="pl-btn" id="pl-resp-zm-out">−</button>
+        <span>${Math.round(S.respZoom * 100)}%</span>
+        <button class="pl-btn" id="pl-resp-zm-in">+</button>
+        <button class="pl-btn" id="pl-resp-fit" title="Fit all devices">Fit</button>
+        <button class="pl-btn ${S.respSync?'pl-btn-primary':''}" id="pl-resp-sync">Sync</button>
+        <button class="pl-btn pl-btn-primary" id="pl-resp-cap">Capture All ZIP</button>
+        <button class="pl-btn" id="pl-resp-kiwi" title="Experimental native clipboard output">Native Multi-Frame · experimental</button>
+        <button class="pl-btn" id="pl-resp-svg">Copy SVG for Figma</button>
+        <button class="pl-btn" id="pl-resp-close" style="margin-left:auto">Close (Esc)</button>
+      </div>
+      <div id="pl-resp-body">
+        ${S.respDevices.map((d, idx) => `
+          <div class="pl-resp-dev">
+            <div class="pl-resp-dev-head">
+              ${responsiveDeviceIcon(d)}
+              <span class="pl-resp-name"><strong>${U.escHtml(d.name)}</strong> · <span class="pl-resp-dims">${d.width}×${d.height}</span></span>
+              <button class="pl-btn pl-resp-icon-btn" data-shot="${idx}" title="Full-page screenshot of this device">${ICONS.image}</button>
+              <button class="pl-btn pl-resp-icon-btn" data-rot="${idx}" title="Rotate portrait / landscape">⟳</button>
+              <button class="pl-btn pl-resp-icon-btn" data-rm="${idx}" title="Remove device">✕</button>
+            </div>
+            <div class="pl-resp-frame-wrap" style="width:${Math.round(d.width*S.respZoom)}px;height:${Math.round(d.height*S.respZoom)}px">
+              <iframe src="${U.escAttr(baseUrl)}" style="width:${d.width}px;height:${d.height}px;transform:scale(${S.respZoom})"></iframe>
+              <button class="pl-resize-handle pl-resize-x" data-resize="x" title="Resize width" aria-label="Resize width"></button>
+              <button class="pl-resize-handle pl-resize-y" data-resize="y" title="Resize height" aria-label="Resize height"></button>
+              <button class="pl-resize-handle pl-resize-xy" data-resize="xy" title="Resize width and height" aria-label="Resize width and height"></button>
+            </div>
+          </div>`).join('')}
+      </div>`;
+
+    respStage.querySelector('#pl-resp-close').addEventListener('click', closeResponsive);
+    respStage.querySelectorAll('[data-resize]').forEach(handle => {
+      const dev = handle.closest('.pl-resp-dev'), wrap = handle.parentElement, fr = wrap.querySelector('iframe');
+      const index = [...respStage.querySelectorAll('.pl-resp-dev')].indexOf(dev), d = S.respDevices[index];
+      const apply = (w, h) => {
+        d.width = U.clamp(Math.round(w), 200, 3840); d.height = U.clamp(Math.round(h), 200, 3840);
+        fr.style.width = `${d.width}px`; fr.style.height = `${d.height}px`;
+        wrap.style.width = `${Math.round(d.width * S.respZoom)}px`; wrap.style.height = `${Math.round(d.height * S.respZoom)}px`;
+        dev.querySelector('.pl-resp-dims').textContent = `${d.width}×${d.height}`;
+      };
+      handle.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        const x = e.clientX, y = e.clientY, w = d.width, h = d.height, axis = handle.dataset.resize;
+        handle.setPointerCapture(e.pointerId);
+        const move = ev => apply(w + (axis.includes('x') ? (ev.clientX - x) / S.respZoom : 0), h + (axis.includes('y') ? (ev.clientY - y) / S.respZoom : 0));
+        const end = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('lostpointercapture', end); };
+        handle.addEventListener('pointermove', move); handle.addEventListener('lostpointercapture', end);
+      });
+      handle.addEventListener('keydown', e => {
+        const axis = handle.dataset.resize, step = e.shiftKey ? 50 : 10;
+        if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
+        e.preventDefault();
+        apply(d.width + (axis.includes('x') ? e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0 : 0),
+          d.height + (axis.includes('y') ? e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0 : 0));
+      });
+    });
+    respStage.querySelector('#pl-resp-url').addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      let val = e.target.value.trim();
+      if (!val) return;
+      if (!/^https?:\/\//i.test(val)) val = 'https://' + val;
+      try {
+        const url = new URL(val);
+        if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid address');
+        val = url.href;
+      } catch (_) { showToast('Enter a valid web address'); return; }
+      S.respUrl = val;
+      e.target.value = val;
+      frameInspectState = null;
+      respStage.querySelectorAll('iframe').forEach(fr => { fr.src = val; });
+      showToast(`Navigating all devices to ${val}`);
+    });
+    respStage.querySelector('#pl-resp-reload')?.addEventListener('click', () => {
+      respStage.querySelectorAll('iframe').forEach(fr => { try { fr.src = fr.src; } catch (_) {} });
+      showToast('Reloaded every device');
+    });
+    respStage.querySelector('#pl-resp-fit')?.addEventListener('click', () => {
+      const n = Math.max(1, S.respDevices.length);
+      const totalW = S.respDevices.reduce((s, d) => s + d.width, 0) + 24 * (n - 1);
+      const maxH = Math.max(300, ...S.respDevices.map(d => d.height)) + 70;
+      S.respZoom = U.clamp(Math.min((window.innerWidth - 60) / totalW, (window.innerHeight - 190) / maxH), 0.25, 1.5);
+      renderResponsive();
+      showToast(`Fit ${Math.round(S.respZoom * 100)}%`);
+    });
+    respStage.querySelector('#pl-resp-zm-out').addEventListener('click', () => { S.respZoom = U.clamp(S.respZoom - 0.1, 0.25, 1.5); renderResponsive(); });
+    respStage.querySelector('#pl-resp-zm-in').addEventListener('click', () => { S.respZoom = U.clamp(S.respZoom + 0.1, 0.25, 1.5); renderResponsive(); });
+    respStage.querySelector('#pl-resp-sync').addEventListener('click', () => { S.respSync = !S.respSync; renderResponsive(); });
+    respStage.querySelector('#pl-resp-add').addEventListener('change', e => {
+      if (!e.target.value) return;
+      const [name, w, h] = e.target.value.split('|');
+      S.respDevices.push({ name, width: Number(w), height: Number(h) });
+      renderResponsive();
+    });
+    respStage.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => {
+      S.respDevices.splice(Number(b.dataset.rm), 1);
+      renderResponsive();
+    }));
+    respStage.querySelectorAll('[data-rot]').forEach(b => b.addEventListener('click', () => {
+      const d = S.respDevices[Number(b.dataset.rot)];
+      if (!d) return;
+      [d.width, d.height] = [d.height, d.width];
+      renderResponsive();
+    }));
+    respStage.querySelectorAll('[data-shot]').forEach(b => b.addEventListener('click', () => captureOneScreen(Number(b.dataset.shot))));
+    respStage.querySelector('#pl-resp-cadd').addEventListener('click', () => {
+      const w = U.clamp(Number(respStage.querySelector('#pl-resp-cw').value) || 375, 200, 3840);
+      const h = U.clamp(Number(respStage.querySelector('#pl-resp-ch').value) || 667, 200, 3840);
+      S.respDevices.push({ name: 'Custom', width: w, height: h });
+      renderResponsive();
+    });
+    async function captureOneScreen(idx) {
+      const d = S.respDevices[idx];
+      const dev = respStage.querySelectorAll('.pl-resp-dev')[idx];
+      const fr = dev && dev.querySelector('iframe');
+      if (!d || !fr) return;
+      const ctx = startRespCaptureCard(`${d.name} · full page`);
+      showToast('Capturing full page…', 8000);
+      try {
+        const shots = await captureFullFrame(fr, d.name);
+        if (!ctx.alive()) return;
+        if (!shots.length) { showToast('Capture failed'); ctx.card.remove(); respCaptureCardEl = null; return; }
+        const files = shots.map(s => ({ name: s.name, blob: s.blob }));
+        const screens = [{ label: d.name, url: await blobToDataUrl(shots[0].blob), width: shots[0].width, height: shots[0].height }];
+        finishRespCaptureCard(screens, files, ctx, `${d.name} · full page`);
+      } catch (e) {
+        ctx.card.remove();
+        respCaptureCardEl = null;
+        showToast(`Capture failed: ${(e && e.message) || e}`);
+      }
+    }
+
+    async function captureFullFrame(fr, label) {
+      window.__plCaptureState = { stage: 'start', label };
+      const w = fr.contentWindow;
+      const doc = fr.contentDocument;
+      if (!w || !doc) return [];
+
+      // Hide ALL PixelLens chrome & isolate the iframe cleanly at (0,0) so NO dock, card header, border, or scrollbar leaks into any slice!
+      const uiNodes = [toolbar, toastEl, figmaBar, sidePanel, panel, lgPop, colorMenu];
+      const prevUi = uiNodes.map(n => n.style.display);
+      uiNodes.forEach(n => { n.style.display = 'none'; });
+
+      const respBar = respStage.querySelector('.pl-resp-bar');
+      const prevBarDisp = respBar ? respBar.style.display : '';
+      if (respBar) respBar.style.display = 'none';
+
+      const prevFrCss = fr.style.cssText;
+      const prevParent = fr.parentElement;
+      const prevNext = fr.nextSibling;
+
+      const stageBgCol = (() => {
+        const b = U.parseColor(getComputedStyle(doc.body).backgroundColor) || U.parseColor(getComputedStyle(doc.documentElement).backgroundColor);
+        return (b && b.a > 0.01) ? U.toHex(b, false) : (U.effectiveBackdrop(doc.body) ? U.toHex(U.effectiveBackdrop(doc.body), false) : '#121212');
+      })();
+      const stageWrap = document.createElement('div');
+      stageWrap.style.cssText = `position:fixed;inset:0;z-index:2147483647;background:${stageBgCol};overflow:hidden;pointer-events:none;`;
+      const devW = Math.max(240, parseFloat(fr.style.width) || fr.offsetWidth || 1920);
+      const devH = Math.max(300, parseFloat(fr.style.height) || fr.offsetHeight || 1080);
+      const fitScale = Math.min(1, window.innerWidth / devW, window.innerHeight / devH);
+      stageWrap.appendChild(fr);
+      fr.style.cssText = `position:fixed;left:0;top:0;width:${devW}px;height:${devH}px;border:0;margin:0;border-radius:0;box-shadow:none;transform-origin:0 0;transform:scale(${fitScale});background:${stageBgCol};`;
+      document.documentElement.appendChild(stageWrap);
+
+      const hideStyle = doc.createElement('style');
+      hideStyle.textContent = 'html,body,*{scrollbar-width:none!important;scrollbar-color:transparent transparent!important}html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';
+      doc.head.appendChild(hideStyle);
+
+      // Neutralize sticky & track fixed elements inside the isolated iframe
+      const saved = [];
+      const topFixed = [];
+      const botFixed = [];
+      const vh = w.innerHeight || devH || 1;
+      for (const el of doc.body.getElementsByTagName('*')) {
+        const cs = w.getComputedStyle(el);
+        if (cs.position === 'sticky') {
+          saved.push([el, el.style.position]);
+          el.style.position = 'relative';
+        } else if (cs.position === 'fixed') {
+          const rect = el.getBoundingClientRect();
+          if (rect.height < vh * 0.85) {
+            if (rect.top + rect.height / 2 < vh / 2) topFixed.push([el, el.style.visibility]);
+            else botFixed.push([el, el.style.visibility]);
+          }
+        }
+      }
+      botFixed.forEach(([el]) => { el.style.visibility = 'hidden'; });
+
+      const y0 = w.scrollY;
+      window.__plCaptureState.stage = 'raf1';
+      // Use the parent window's rAF: re-parenting the iframe can suspend its own rAF.
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      window.__plCaptureState.stage = 'raf1-done';
+      const frRect = fr.getBoundingClientRect();
+      const totalH = Math.max(vh, doc.documentElement.scrollHeight);
+      const maxScrollY = Math.max(0, totalH - vh);
+      const step = Math.max(120, Math.round(vh * 0.88));
+      const tiles = [];
+      let lastCapturedY = -1;
+
+      try {
+        for (let y = 0; y <= maxScrollY + step && tiles.length < 36; y += step) {
+          const targetY = Math.min(y, maxScrollY);
+          if (tiles.length > 0 && Math.abs(targetY - lastCapturedY) <= 1) break;
+          const isFirst = tiles.length === 0;
+          const isLast = targetY >= maxScrollY - 1;
+          if (!isFirst) topFixed.forEach(([el]) => { el.style.visibility = 'hidden'; });
+          if (isLast) botFixed.forEach(([el, prev]) => { el.style.visibility = prev; });
+          w.scrollTo({ top: targetY, behavior: 'instant' });
+          window.__plCaptureState.stage = 'tile-raf';
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          window.__plCaptureState.stage = 'tile-sleep';
+          await U.sleep(580); // Respect captureVisibleTab rate limit
+          window.__plCaptureState.stage = 'tile-shot';
+          const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'png' });
+          if (!shot || !shot.url) break;
+          window.__plCaptureState.stage = 'tile-decode';
+          const img = new Image();
+          img.src = shot.url;
+          await img.decode().catch(() => {});
+          window.__plCaptureState.stage = 'tile-decoded';
+          // Compute true DPR directly from actual screenshot pixel width!
+          const trueDpr = img.width / Math.max(1, window.innerWidth);
+          const sx = Math.max(0, Math.round(frRect.left * trueDpr));
+          const sy = Math.max(0, Math.round(frRect.top * trueDpr));
+          const sw = Math.max(1, Math.min(img.width - sx, Math.floor(frRect.width * trueDpr) - 1));
+          const sh = Math.max(1, Math.min(img.height - sy, Math.floor(frRect.height * trueDpr) - 1));
+          if (sw <= 4 || sh <= 4) break;
+          const c = document.createElement('canvas');
+          c.width = sw; c.height = sh;
+          c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+          tiles.push({ y: targetY, canvas: c });
+          lastCapturedY = targetY;
+          if (isLast) break;
+        }
+      } finally {
+        saved.forEach(([el, pos]) => { el.style.position = pos; });
+        topFixed.forEach(([el, vis]) => { el.style.visibility = vis; });
+        botFixed.forEach(([el, vis]) => { el.style.visibility = vis; });
+        hideStyle.remove();
+        w.scrollTo({ top: y0, behavior: 'instant' });
+        fr.style.cssText = prevFrCss;
+        if (prevParent) prevParent.insertBefore(fr, prevNext || null);
+        stageWrap.remove();
+        if (respBar) respBar.style.display = prevBarDisp;
+        uiNodes.forEach((n, i) => { n.style.display = prevUi[i]; });
+      }
+
+      window.__plCaptureState.stage = `stitch:${tiles.length}`;
+      if (!tiles.length) return [];
+      // Seam-verified vertical stitching with strict delta guard (prevents striped footer overlaps)
+      const MAX_H = 16000;
+      const cw = tiles[0].canvas.width;
+      const ch = tiles[0].canvas.height;
+      const scale = ch / vh;
+      const placements = [{ canvas: tiles[0].canvas, dstY: 0 }];
+      let cursorY = ch;
+      for (let i = 1; i < tiles.length; i++) {
+        const prev = tiles[i - 1];
+        const cur = tiles[i];
+        const rawDelta = Math.round((cur.y - prev.y) * scale);
+        const estOverlap = Math.max(0, ch - rawDelta);
+        let drawY = cursorY - estOverlap;
+        if (estOverlap >= 16) {
+          const seam = U.findSeamRow(prev.canvas, cur.canvas, Math.min(ch - 8, estOverlap + 24), estOverlap);
+          if (seam.score < 12 && Math.abs(seam.offset - estOverlap) <= 24) {
+            drawY = cursorY - seam.offset;
+          }
+        }
+        placements.push({ canvas: cur.canvas, dstY: Math.max(0, drawY) });
+        cursorY = Math.max(cursorY, drawY + ch);
+      }
+
+      const outBlobs = [];
+      const slug = label.replace(/[^a-z0-9]+/gi, '-');
+      for (let pStart = 0, part = 1; pStart < cursorY; pStart += MAX_H, part++) {
+        const pH = Math.min(MAX_H, cursorY - pStart);
+        const sheet = document.createElement('canvas');
+        sheet.width = cw; sheet.height = pH;
+        const sctx = sheet.getContext('2d');
+        sctx.fillStyle = stageBgCol; sctx.fillRect(0, 0, cw, pH);
+        for (const pl of placements) {
+          const dy = pl.dstY - pStart;
+          if (dy + pl.canvas.height <= 0 || dy >= pH) continue;
+          sctx.drawImage(pl.canvas, 0, dy);
+        }
+        const png = await U.encodeCanvasPng(sheet);
+        outBlobs.push({ name: cursorY > MAX_H ? `${slug}-part${part}.png` : `${slug}.png`, blob: png, width: cw, height: pH });
+      }
+      return outBlobs;
+    }
+
+    respStage.querySelector('#pl-resp-cap').addEventListener('click', async () => {
+      const ctx = startRespCaptureCard('Capture all · full pages');
+      showToast('Capturing all screens…', 10000);
+      await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
+      await U.sendMsg({ type: 'PL_LOAD_FIGMA_FRAMES' });
+      const files = [], screens = [];
+      for (const fr of respStage.querySelectorAll('iframe')) {
+        if (!ctx.alive()) return;
+        const dev = fr.closest('.pl-resp-dev');
+        const label = dev?.querySelector('.pl-resp-name strong')?.textContent || 'screen';
+        const slug = label.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+        try {
+          if (fr.contentWindow && fr.contentWindow.PLFigma && fr.contentDocument && fr.contentDocument.body) {
+            const cap = await fr.contentWindow.PLFigma.captureLayoutJson(fr.contentDocument.body);
+            if (cap && cap.json) files.push({ name: `${slug}.pixellens.json`, blob: new Blob([cap.json], { type: 'application/json' }) });
+          }
+        } catch (_) {}
+        if (!ctx.alive()) return;
+        try {
+          const stitched = await captureFullFrame(fr, label);
+          stitched.forEach((s, i) => {
+            files.push({ name: s.name, blob: s.blob });
+            if (i === 0) screens.push({ label, url: null, width: s.width, height: s.height, blob: s.blob });
+          });
+        } catch (_) {}
+      }
+      if (!ctx.alive()) return;
+      if (!files.length) { showToast('No same-origin frames could be captured'); ctx.card.remove(); respCaptureCardEl = null; return; }
+      for (const s of screens) s.url = await blobToDataUrl(s.blob);
+      if (!ctx.alive()) return;
+      finishRespCaptureCard(screens, files, ctx, 'Capture all · full pages');
+      showToast(`Captured ${screens.length} screen(s) and ${files.length} file(s)`, 4200);
+    });
+    respStage.querySelector('#pl-resp-kiwi').addEventListener('click', async () => {
+      const savedSchema = (await chrome.storage.local.get('pl_user_figma_schema')).pl_user_figma_schema;
+      if (!savedSchema || !savedSchema.schemaDeflatedB64) {
+        return openKiwiSchemaSetup(null);
+      }
+      showToast('Encoding multi-frame Figma Auto Layout…', 6000);
+      await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
+      await U.sendMsg({ type: 'PL_LOAD_FIGMA_FRAMES' });
+      const payloads = [];
+      for (const fr of respStage.querySelectorAll('iframe')) {
+        try {
+          if (fr.contentWindow && fr.contentWindow.PLFigma && fr.contentDocument && fr.contentDocument.body) {
+            const cap = await fr.contentWindow.PLFigma.captureLayoutJson(fr.contentDocument.body, { rtlShapes: true });
+            if (cap && cap.payload) payloads.push(cap.payload);
+          }
+        } catch (_) {}
+      }
+      if (!payloads.length) { showToast('No same-origin frames could be captured'); return; }
+      try {
+        const enc = await window.PLKiwi.composeNative(payloads, savedSchema, 120);
+        await U.copyHtml(enc.html, ' ');
+        showToast(`Copied ${payloads.length} side-by-side viewports (${enc.nodes} layers) — Ctrl+V in Figma!`, 4200);
+      } catch (err) {
+        showToast(`Multi-frame encode error: ${(err && err.message) || err}`);
+      }
+    });
+    respStage.querySelector('#pl-resp-svg').addEventListener('click', async () => {
+      showToast('Building side-by-side Figma SVG…', 6000);
+      const screens = [];
+      for (const fr of respStage.querySelectorAll('iframe')) {
+        const card = fr.closest('.pl-resp-dev');
+        const label = card?.querySelector('strong')?.textContent || 'screen';
+        try {
+          const stitched = await captureFullFrame(fr, label);
+          if (stitched.length) {
+            const url = await new Promise(res => {
+              const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(stitched[0].blob);
+            });
+            screens.push({ label, url, width: stitched[0].width, height: stitched[0].height });
+          }
+        } catch (_) {}
+      }
+      if (!screens.length) { showToast('Capture failed'); return; }
+      const gap = 80;
+      let ox = 0;
+      const maxH = Math.max(...screens.map(s => s.height));
+      const groups = screens.map(s => {
+        const g = `<g id="${U.escAttr(s.label)}"><image x="${ox}" y="0" width="${s.width}" height="${s.height}" href="${s.url}"/></g>`;
+        ox += s.width + gap;
+        return g;
+      });
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${ox - gap}" height="${maxH}" viewBox="0 0 ${ox - gap} ${maxH}">${groups.join('')}</svg>`;
+      await U.copyText(svg);
+      showToast(`Copied ${screens.length} full-page screen(s) SVG for Figma`);
+    });
+
+    // Scroll + Click + Input sync & overflow badge across same-origin iframes
+    const frames = [...respStage.querySelectorAll('iframe')];
+    let suppress = 0;
+    frames.forEach((fr, fi) => {
+      fr.addEventListener('load', () => {
+        try {
+          const w = fr.contentWindow;
+          const doc = fr.contentDocument;
+          // Overflow warning badge
+          if (doc.documentElement.scrollWidth > S.respDevices[fi].width + 5) {
+            const head = fr.closest('.pl-resp-dev')?.querySelector('.pl-resp-dev-head .pl-resp-name');
+            if (head) head.insertAdjacentHTML('beforeend', ' <span class="pl-overflow-badge">Overflow</span>');
+          }
+          // Inspect / measure directly inside a device frame
+          doc.addEventListener('click', ev => {
+            if (!S.active || S.paused || (S.mode !== 'inspect' && S.mode !== 'measure')) return;
+            const target = ev.target && ev.target.nodeType === 1 ? ev.target : ev.target && ev.target.parentElement;
+            if (!target || (target.closest && target.closest('[id^="pl-"], [class^="pl-"], [class*=" pl-"]'))) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const ir = target.getBoundingClientRect();
+            const frRect = fr.getBoundingClientRect();
+            const scale = S.respZoom || 1;
+            const x = frRect.left + ir.left * scale;
+            const y = frRect.top + ir.top * scale;
+            if (S.mode === 'inspect') {
+              panel.innerHTML = cardHtml(target, false);
+              panel.style.display = 'block';
+              positionFloatingPanel(x, y);
+            } else {
+              if (!frameInspectState) {
+                frameInspectState = { frame: fr, el: target };
+                showToast('Reference set — click another element to measure');
+                return;
+              }
+              if (frameInspectState.el === target && frameInspectState.frame === fr) return;
+              if (frameInspectState.el.isConnected && frameInspectState.frame.isConnected) {
+                showFrameMeasurements(frameInspectState, { frame: fr, el: target });
+              } else showToast('Reference is no longer on the page');
+              frameInspectState = null;
+            }
+          }, true);
+          w.addEventListener('scroll', () => {
+            if (!S.respSync || Date.now() < suppress) return;
+            suppress = Date.now() + 250;
+            const max = Math.max(1, doc.documentElement.scrollHeight - w.innerHeight);
+            const ratio = w.scrollY / max;
+            frames.forEach(other => {
+              if (other === fr) return;
+              try {
+                const ow = other.contentWindow;
+                const omax = Math.max(1, ow.document.documentElement.scrollHeight - ow.innerHeight);
+                ow.scrollTo(0, ratio * omax);
+              } catch (_) {}
+            });
+          }, { passive: true });
+          // Trusted click mirroring across same-origin iframes (by id/aria-label/selector)
+          doc.addEventListener('click', ev => {
+            if (!S.respSync || !ev.isTrusted) return;
+            const ctrl = ev.target.closest('button,[role="button"],[role="tab"],summary,a');
+            if (!ctrl) return;
+            if (ctrl.tagName === 'A' && ctrl.getAttribute('href') && !/^#/.test(ctrl.getAttribute('href'))) return;
+            const sel = ctrl.id ? `#${CSS.escape(ctrl.id)}` : ctrl.getAttribute('aria-label') ? `${ctrl.tagName.toLowerCase()}[aria-label="${ctrl.getAttribute('aria-label').replace(/"/g,'\\"')}"]` : null;
+            if (!sel) return;
+            frames.forEach(other => {
+              if (other === fr) return;
+              try {
+                const twin = other.contentDocument.querySelector(sel);
+                if (twin) twin.click();
+              } catch (_) {}
+            });
+          }, true);
+          // React-safe input value mirroring
+          doc.addEventListener('input', ev => {
+            if (!S.respSync || !ev.isTrusted || !ev.target.name) return;
+            const sel = `${ev.target.tagName.toLowerCase()}[name="${ev.target.name}"]`;
+            frames.forEach(other => {
+              if (other === fr) return;
+              try {
+                const twin = other.contentDocument.querySelector(sel);
+                if (!twin) return;
+                const proto = Object.getPrototypeOf(twin);
+                const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                if (setter) setter.call(twin, ev.target.value);
+                else twin.value = ev.target.value;
+                twin.dispatchEvent(new Event('input', { bubbles: true }));
+              } catch (_) {}
+            });
+          }, true);
+        } catch (_) {}
+      });
+    });
+  }
+
+  // ── Toolbar Clicks & Split Menus ───────────────────────────────
+  colorMenu.addEventListener('click', e => {
+    const b = e.target.closest('button[data-ctool]');
+    if (!b) return;
+    colorTool = b.dataset.ctool;
+    try { chrome.storage.local.set({ pl_color_tool: colorTool }); } catch (_) {}
+    colorMenu.style.display = 'none';
+    if (colorTool === 'imagepal') { S.mode = 'imagepal'; showToast('Click any image on the page'); }
+    else runEyedropper();
+    syncToolbar();
+  });
+
+  toolbar.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+    closeFigPopovers();
+    if (act !== 'color-menu') colorMenu.style.display = 'none';
+    if (act !== 'grid-opts' && act !== 'grid') lgPop.style.display = 'none';
+    if (act !== 'figma') { figmaBar.style.display = 'none'; figmaTray.style.display = 'none'; figmaTrayExpanded = false; syncProgressOffset(); }
+
+    if (act === 'inspect') { S.mode = 'inspect'; S.paused = false; }
+    else if (act === 'measure') { S.mode = S.mode === 'measure' ? 'inspect' : 'measure'; S.paused = false; distOverlay.style.display = 'none'; drawRulers(curCursor.x, curCursor.y); }
+    else if (act === 'grid') { S.gridOn = !S.gridOn; renderGrid(); }
+    else if (act === 'grid-opts') {
+      const show = lgPop.style.display !== 'block';
+      if (show) {
+        syncGridPop();
+        const r = btn.getBoundingClientRect();
+        lgPop.style.left = `${U.clamp(r.left + r.width / 2, 146, window.innerWidth - 146)}px`;
+        lgPop.style.display = 'block';
+        if (!S.gridOn) { S.gridOn = true; renderGrid(); }
+      } else lgPop.style.display = 'none';
+    }
+    else if (act === 'color') {
+      if (colorTool === 'imagepal') { S.mode = S.mode === 'imagepal' ? 'inspect' : 'imagepal'; if (S.mode === 'imagepal') showToast('Click any image to extract its palette'); }
+      else runEyedropper();
+    }
+    else if (act === 'color-menu') {
+      const show = colorMenu.style.display !== 'flex';
+      colorMenu.style.display = show ? 'flex' : 'none';
+      if (show) {
+        const r = btn.getBoundingClientRect();
+        colorMenu.style.left = `${U.clamp(r.left + r.width / 2, 128, window.innerWidth - 128)}px`;
+      }
+    }
+    else if (act === 'figma') {
+      const show = figmaBar.style.display !== 'flex';
+      figmaBar.style.display = show ? 'flex' : 'none';
+      if (!show) { figmaTray.style.display = 'none'; figmaTrayExpanded = false; }
+      else syncMiniThumb();
+      syncProgressOffset();
+      S.mode = show ? 'figma' : 'inspect';
+    }
+    else if (act === 'responsive') { S.respOpen ? closeResponsive() : openResponsive(); }
+    else if (act === 'sidepanel') { S.panelOpen = !S.panelOpen; renderSidePanel(); }
+    else if (act === 'pause') { S.paused = !S.paused; showToast(S.paused ? 'Paused (P)' : 'Resumed (P)'); }
+    else if (act === 'hide') { toolbar.style.display = 'none'; figmaBar.style.display = 'none'; figmaTray.style.display = 'none'; restoreBtn.style.display = 'inline-flex'; }
+    else if (act === 'quit') deactivate();
+    syncToolbar();
+  });
+  toolbar.addEventListener('keydown', e => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const buttons = [...toolbar.querySelectorAll('button')].filter(b => b.getClientRects().length && !b.disabled);
+    const index = buttons.indexOf(e.target);
+    if (index < 0 || !buttons.length) return;
+    e.preventDefault();
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 :
+      (index + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next].focus();
+  });
+  restoreBtn.addEventListener('click', () => { toolbar.style.display = 'flex'; restoreBtn.style.display = 'none'; });
+
+  sidePanel.querySelector('#pl-sp-design-cta').addEventListener('click', openDesignMdModal);
+  sidePanel.querySelector('#pl-sp-dock').addEventListener('click', () => {
+    sidePanel.classList.toggle('pl-dock-left');
+    if (S.panelOpen) fitFixedElements(true);
+  });
+  sidePanel.querySelector('#pl-sp-close').addEventListener('click', () => { S.panelOpen = false; renderSidePanel(); syncToolbar(); });
+  sidePanel.querySelectorAll('.pl-sp-tabs button').forEach(b => b.addEventListener('click', () => { S.panelTab = b.dataset.tab; renderSidePanel(); }));
+  sidePanel.querySelectorAll('.pl-sp-subtabs button').forEach(b => b.addEventListener('click', () => { S.pageView = b.dataset.pv; renderSidePanel(); }));
+
+  // Side panel resizer
+  const resizer = sidePanel.querySelector('#pl-sp-resizer');
+  resizer.addEventListener('mousedown', e => {
+    e.preventDefault();
+    const move = ev => {
+      const raw = sidePanel.classList.contains('pl-dock-left') ? ev.clientX : (window.innerWidth - ev.clientX);
+      S.panelWidth = U.clamp(raw, 300, Math.min(800, window.innerWidth * 0.6));
+      document.documentElement.style.setProperty('--pl-sp-width', `${S.panelWidth}px`);
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      if (S.panelOpen) fitFixedElements(true);
+      try { chrome.storage.local.set({ pl_panel_width: S.panelWidth }); } catch (_) {}
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+
+  // ── Page Pointer & Keyboard Events ─────────────────────────────
+  function targetUnder(x, y) {
+    const stack = U.deepElementsFromPoint(x, y);
+    return stack.find(el => !U.isOwnUi(el) && el.tagName !== 'HTML') || null;
+  }
+
+  function onMouseMove(e) {
+    if (!S.active || S.paused || S.respOpen) return;
+    curCursor = { x: e.clientX, y: e.clientY };
+    const el = targetUnder(e.clientX, e.clientY);
+    if (!el) return;
+    S.curEl = el;
+    if (S.mode === 'measure') {
+      drawRulers(e.clientX, e.clientY);
+      if (S.refEl) renderDistances(S.refEl, el);
+      else renderBoxModel(el);
+      panel.style.display = 'none';
+    } else if (S.mode === 'inspect' || S.mode === 'figma' || S.mode === 'imagepal') {
+      rulers.style.display = 'none';
+      distOverlay.style.display = 'none';
+      renderBoxModel(el);
+      if (S.mode === 'inspect') {
+        panel.innerHTML = cardHtml(el);
+        panel.style.display = 'block';
+        positionFloatingPanel(e.clientX, e.clientY);
+      } else panel.style.display = 'none';
+    }
+  }
+
+  function onClick(e) {
+    if (!S.active || S.respOpen) return;
+    if (!U.isOwnUi(e.target)) {
+      closeFigPopovers();
+      if (colorMenu.style.display === 'flex') { colorMenu.style.display = 'none'; syncToolbar(); }
+      if (lgPop.style.display === 'block') { lgPop.style.display = 'none'; syncToolbar(); }
+    }
+    if (S.paused || U.isOwnUi(e.target)) return;
+    const el = targetUnder(e.clientX, e.clientY);
+    if (!el) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (S.mode === 'figma') {
+      runFigmaCopy(el);
+    } else if (S.mode === 'imagepal') {
+      const img = el.tagName === 'IMG' ? el : el.querySelector('img');
+      if (img) showImagePalette(img);
+      else showToast('Click an <img> element');
+      S.mode = 'inspect'; syncToolbar();
+    } else if (S.mode === 'measure') {
+      S.refEl = el;
+      showToast('Reference locked — hover another element to measure');
+    } else {
+      S.selectedEl = el;
+      if (S.panelOpen && S.panelTab === 'element') renderSidePanel();
+    }
+  }
+
+  function pinCurrent() {
+    if (!S.curEl) return;
+    const pinnedEl = S.curEl;
+    const card = mk('div', '', 'pl-pinned-card');
+    card.innerHTML = cardHtml(pinnedEl, true);
+    const r = pinnedEl.getBoundingClientRect();
+    card.style.left = `${U.clamp(r.right + 10, 12, window.innerWidth - 270)}px`;
+    card.style.top = `${U.clamp(r.top, 12, window.innerHeight - 200)}px`;
+    card.querySelector('.pl-pin-close')?.addEventListener('click', e => {
+      e.stopPropagation(); card.remove(); pinnedCards = pinnedCards.filter(c => c !== card);
+    });
+    card.querySelectorAll('[data-cp]').forEach(v => v.addEventListener('click', e => {
+      e.stopPropagation();
+      const t = v.dataset.cp;
+      if (t) { U.copyText(t); showToast(`Copied ${t}`); }
+    }));
+    card.querySelector('[data-card-figma]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      if (!pinnedEl.isConnected) { showToast('Pinned element is no longer on the page'); return; }
+      runFigmaCopy(pinnedEl, 'kiwi', false);
+    });
+    // Draggable header
+    const head = card.querySelector('.pl-pin-head');
+    head?.addEventListener('mousedown', e => {
+      if (e.target.closest('.pl-pin-close')) return;
+      e.preventDefault();
+      const ox = e.clientX - card.offsetLeft;
+      const oy = e.clientY - card.offsetTop;
+      const move = ev => {
+        card.style.left = `${U.clamp(ev.clientX - ox, 4, window.innerWidth - card.offsetWidth - 4)}px`;
+        card.style.top = `${U.clamp(ev.clientY - oy, 4, window.innerHeight - card.offsetHeight - 4)}px`;
+      };
+      const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    });
+    document.documentElement.appendChild(card);
+    pinnedCards.push(card);
+  }
+
+  function onKeyDown(e) {
+    if (!S.active || U.isTypingTarget(e.target)) return;
+    if (toolbar.contains(e.target) && (e.key === ' ' || e.key === 'Enter')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (figSizePop.style.display === 'flex' || figMorePop.style.display === 'flex') { closeFigPopovers(); return; }
+      if (colorMenu.style.display === 'flex') { colorMenu.style.display = 'none'; return; }
+      if (xpModal.style.display === 'flex') { xpModal.style.display = 'none'; return; }
+      if (fontModal.style.display === 'flex') { fontModal.style.display = 'none'; return; }
+      if (assetModal.style.display === 'flex') { assetModal.style.display = 'none'; return; }
+      if (figmaBar.style.display === 'flex') { figmaBar.style.display = 'none'; figmaTray.style.display = 'none'; figmaTrayExpanded = false; syncProgressOffset(); S.mode = 'inspect'; syncToolbar(); return; }
+        if (dsModal.style.display === 'flex') {
+          if (dsModal._plDesignClose) dsModal._plDesignClose();
+          else dsModal.style.display = 'none';
+          return;
+        }
+      if (imgPalModal.style.display === 'flex') { imgPalModal.style.display = 'none'; return; }
+      if (lgPop.style.display === 'block') { lgPop.style.display = 'none'; return; }
+      if (S.respOpen) { closeResponsive(); return; }
+      if (pinnedCards.length) { pinnedCards.pop().remove(); return; }
+      if (S.panelOpen) { S.panelOpen = false; renderSidePanel(); syncToolbar(); return; }
+      deactivate();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (U.keyIs(e, 'Digit1')) { S.mode = 'inspect'; syncToolbar(); }
+    else if (U.keyIs(e, 'KeyM')) { S.mode = S.mode === 'measure' ? 'inspect' : 'measure'; drawRulers(curCursor.x, curCursor.y); syncToolbar(); }
+    else if (U.keyIs(e, 'KeyG')) {
+      if (e.shiftKey) { syncGridPop(); lgPop.style.display = lgPop.style.display === 'block' ? 'none' : 'block'; }
+      else { S.gridOn = !S.gridOn; renderGrid(); syncToolbar(); }
+    }
+    else if (U.keyIs(e, 'KeyC')) {
+      if (e.shiftKey) { S.mode = 'imagepal'; showToast('Click an image to extract its palette'); syncToolbar(); }
+      else runEyedropper();
+    }
+    else if (U.keyIs(e, 'KeyF')) {
+      if (e.shiftKey) runFigmaCopy(document.body);
+      else if (figmaScope === 'element') {
+        S.mode = 'figma'; figmaBar.style.display = 'none'; figmaTray.style.display = 'none';
+        showToast('Click an element to copy it'); syncToolbar();
+      } else {
+        S.mode = 'figma'; figmaBar.style.display = 'flex';
+        showToast('Entire page selected — choose a size or switch to Select element'); syncToolbar();
+      }
+    }
+    else if (U.keyIs(e, 'KeyR')) { S.respOpen ? closeResponsive() : openResponsive(); }
+    else if (U.keyIs(e, 'KeyO')) { S.panelOpen = !S.panelOpen; renderSidePanel(); syncToolbar(); }
+    else if (U.keyIs(e, 'KeyP')) { S.paused = !S.paused; showToast(S.paused ? 'Paused' : 'Resumed'); syncToolbar(); }
+    else if (U.keyIs(e, 'KeyH')) {
+      const hidden = toolbar.style.display === 'none';
+      toolbar.style.display = hidden ? 'flex' : 'none';
+      restoreBtn.style.display = hidden ? 'none' : 'inline-flex';
+    }
+    else if (e.code === 'Space' && S.mode === 'inspect') { e.preventDefault(); pinCurrent(); }
+    else if (e.code === 'ArrowUp' && S.curEl?.parentElement) { e.preventDefault(); S.curEl = S.curEl.parentElement; renderBoxModel(S.curEl); }
+    else if (e.code === 'ArrowDown' && S.curEl?.firstElementChild) { e.preventDefault(); S.curEl = S.curEl.firstElementChild; renderBoxModel(S.curEl); }
+  }
+
+  function activate(mode = 'inspect') {
+    S.active = true;
+    S.mode = mode;
+    S.paused = false;
+    toolbar.style.display = 'flex';
+    restoreBtn.style.display = 'none';
+    syncToolbar();
+    document.addEventListener('mousemove', onMouseMove, true);
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    showToast('PixelLens ready — 1 Inspect · M Measure · F Figma · O Panel');
+  }
+
+  function deactivate() {
+    S.active = false;
+    schemaPrompt.style.display = 'none';
+    S.respOpen && closeResponsive();
+    clearFontTrack();
+    pinnedCards.forEach(c => c.remove()); pinnedCards = [];
+    bmOverlay.style.display = 'none';
+    distOverlay.style.display = 'none';
+    rulers.style.display = 'none';
+    lgOverlay.style.display = 'none';
+    lgPop.style.display = 'none';
+    colorMenu.style.display = 'none';
+    panel.style.display = 'none';
+    toolbar.style.display = 'none';
+    restoreBtn.style.display = 'none';
+    sidePanel.style.display = 'none';
+    fitFixedElements(false);
+    imgPalModal.style.display = 'none';
+    if (dsModal._plDesignClose) dsModal._plDesignClose();
+    else dsModal.style.display = 'none';
+    assetModal.style.display = 'none';
+    fontModal.style.display = 'none';
+    xpModal.style.display = 'none';
+    figmaBar.style.display = 'none';
+    figmaTray.style.display = 'none';
+    progressHud.style.display = 'none';
+    closeFigPopovers();
+    paHover.style.display = 'none';
+    paSpot.style.display = 'none';
+    document.removeEventListener('mousemove', onMouseMove, true);
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('keydown', onKeyDown, true);
+  }
+
+  function toggle() { S.active ? deactivate() : activate('inspect'); }
+  window.__plToggle = toggle;
+  window.__plResponsiveTest = {
+    open(url) { S.active = true; S.respOpen = true; frameInspectState = null; if (url) S.respUrl = new URL(url, location.href).href; renderResponsive(); syncToolbar(); },
+    close: closeResponsive
+  };
+
+  const onMsg = (msg, sender, reply) => {
+    if (!msg) return false;
+    if (msg.type === 'PL_TOGGLE') { toggle(); reply({ active: S.active }); return false; }
+    if (msg.type === 'PL_ACTIVATE') { activate(msg.mode || 'inspect'); reply({ active: true }); return false; }
+    if (msg.type === 'PL_HOSTS_GRANTED') {
+      if (window.PLExport) window.PLExport.forget();
+      if (S.panelOpen) renderSidePanel();
+      reply({ ok: true });
+      return false;
+    }
+    return false;
+  };
+  chrome.runtime.onMessage.addListener(onMsg);
+
+  function dispose() {
+    deactivate();
+    try { chrome.runtime.onMessage.removeListener(onMsg); } catch (_) {}
+    [bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, progressHud, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl].forEach(n => n.remove());
+    document.removeEventListener(DISPOSE_EVENT, dispose);
+    clearInterval(orphanTimer);
+  }
+  document.addEventListener(DISPOSE_EVENT, dispose);
+  const orphanTimer = setInterval(() => {
+    if (!window.__plAlive()) dispose();
+  }, 2000);
+})();

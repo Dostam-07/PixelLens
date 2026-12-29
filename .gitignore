@@ -1,0 +1,23 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+.vscode/
+.idea/
+
+# Dependencies & Logs
+node_modules/
+npm-debug.log*
+*.log
+
+# Build / Temporary Outputs
+dist/
+tmp/
+*.zip
+*.crx
+*.tgz
+
+# Local Secrets
+.env
+.env.*

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>PixelLens text geometry regression</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, sans-serif; }
+  #fixture { width: 900px; padding: 20px; }
+  #single { font: 40px/60px Arial, sans-serif; text-align: center; }
+  .baseline-marker { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
+  #hero { width: 430px; margin: 14px auto; font: 44px/52px Arial, sans-serif; text-align: center; }
+  #hero span { color: #168b89; }
+  #price { width: 320px; margin: 20px auto; font: 16px/24px Arial, sans-serif; }
+  #old { font-size: 18px; text-decoration: line-through; }
+  #new { font-size: 48px; line-height: 1.1; }
+  #suffix { font-size: 12px; }
+  #paragraph { width: 190px; font: 16px/28px Arial, sans-serif; }
+  #rtl-test { font: 22px/32px Arial, sans-serif; }
+</style>
+<div id="fixture">
+  <div id="single">Single line<span class="baseline-marker" id="baseline-marker"></span></div>
+  <h1 id="hero">A centered heading <span>with colored words</span> that wraps</h1>
+  <p id="price"><span id="old">$15</span> <span id="new">$5</span> <span id="suffix">one-time</span><span class="baseline-marker" id="price-baseline"></span></p>
+  <p id="paragraph">A paragraph that wraps onto several distinct visual lines.</p>
+  <p id="rtl-test" dir="rtl">مرحبا بالعالم <span dir="ltr">Hello 123</span></p>
+</div>
+<pre id="results">pending</pre>
+<script src="../extension/utils.js"></script>
+<script src="../extension/figma-engine.js"></script>
+<script>
+(async () => {
+  const checks = [];
+  const check = (name, ok, detail = '') => checks.push({ name, ok: !!ok, detail });
+  try {
+    await document.fonts.ready;
+    const root = document.getElementById('fixture');
+    const capture = await PLFigma.captureLayoutJson(root, { rtlShapes: true });
+    const origin = root.getBoundingClientRect();
+    const texts = [];
+    function walk(node, x = 0, y = 0) {
+      const nx = x + (node.x || 0), ny = y + (node.y || 0);
+      if (node.type === 'TEXT') texts.push({ ...node, x: nx, y: ny });
+      for (const child of node.children || []) walk(child, nx, ny);
+    }
+    walk(capture.payload.root);
+    const single = texts.find(t => t.characters === 'Single line');
+    const arabic = texts.find(t => t.characters.includes('مرحبا'));
+    const mixedLatin = texts.find(t => t.characters === 'Hello 123');
+    check('RTL script has a native shape fallback', arabic?.shapeFallback?.rects.length > 0);
+    check('mixed-direction Latin has a shape fallback', mixedLatin?.shapeFallback?.rects.length > 0);
+    check('ordinary text stays editable', single && !single.shapeFallback);
+    const singleRect = document.getElementById('single').getBoundingClientRect();
+    check('single line keeps CSS line-box top', single && Math.abs(single.y - (singleRect.top - origin.top)) <= 1, JSON.stringify(single && { y: single.y, expected: singleRect.top - origin.top }));
+    check('single line is absolute', single?.layoutPositioning === 'ABSOLUTE');
+    const para = texts.filter(t => t.characters && /paragraph|wraps|onto|several|distinct|visual|lines/.test(t.characters) && t.fontSize === 16);
+    const paraNode = document.getElementById('paragraph').firstChild;
+    const range = document.createRange(); range.selectNodeContents(paraNode);
+    const visualRows = [...range.getClientRects()].filter(r => r.width > 0.5).length;
+    check('wrapped paragraph exports separate visual lines', para.length === visualRows && visualRows > 1, `captured=${para.length}, browser=${visualRows}`);
+    check('paragraph line spacing matches CSS', para.length > 1 && Math.abs((para[1].y - para[0].y) - 28) <= 1);
+    const heading = texts.filter(t => t.fontSize === 44);
+    check('centered mixed-style heading keeps separate lines', heading.length >= 3 && new Set(heading.map(t => Math.round(t.y))).size >= 2);
+    const headingFirst = heading.find(t => t.characters.startsWith('A centered'));
+    range.setStart(document.getElementById('hero').firstChild, 0);
+    range.setEnd(document.getElementById('hero').firstChild, 1);
+    check('centered heading keeps browser x', headingFirst && Math.abs(headingFirst.x - (range.getBoundingClientRect().left - origin.left)) <= 1);
+    const old = texts.find(t => t.characters === '$15');
+    const price = texts.find(t => t.characters === '$5');
+    const suffix = texts.find(t => t.characters === 'one-time');
+    check('mixed price styles preserved', old?.textDecoration === 'STRIKETHROUGH' && price?.fontSize === 48 && suffix?.fontSize === 12);
+    for (const [id, text] of [['old', old], ['new', price], ['suffix', suffix]]) {
+      range.selectNodeContents(document.getElementById(id));
+      const rect = range.getBoundingClientRect();
+      check(`${id} keeps browser x`, text && Math.abs(text.x - (rect.left - origin.left)) <= 1);
+      const cs = getComputedStyle(document.getElementById(id));
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const metrics = ctx.measureText('Hxg');
+      const predicted = text && text.y + (text.lineHeight + metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2;
+      const actual = document.getElementById('price-baseline').getBoundingClientRect().top - origin.top;
+      check(`${id} keeps browser baseline`, Number.isFinite(predicted) && Math.abs(predicted - actual) <= 2, `predicted=${predicted}, actual=${actual}`);
+    }
+    check('all text layers are fixed visual lines', texts.every(t => t.visualLine && t.layoutPositioning === 'ABSOLUTE' && !t.characters.includes('\n')));
+    const svg = await PLFigma.captureSvg(root);
+    const svgDoc = new DOMParser().parseFromString(svg.svg, 'image/svg+xml');
+    const svgSingle = [...svgDoc.querySelectorAll('text')].find(t => t.textContent === 'Single line');
+    const baseline = document.getElementById('baseline-marker').getBoundingClientRect().top - origin.top;
+    check('SVG fallback uses the browser baseline', svgSingle && Math.abs(Number(svgSingle.getAttribute('y')) - baseline) <= 1,
+      JSON.stringify({ actual: svgSingle?.getAttribute('y'), expected: baseline }));
+  } catch (error) { check('capture completes', false, String(error.stack || error)); }
+  document.getElementById('results').textContent = btoa(unescape(encodeURIComponent(JSON.stringify(checks))));
+})();
+</script>
+</html>

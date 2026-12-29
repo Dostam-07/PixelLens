@@ -1,0 +1,20 @@
+{
+  "name": "PixelLens Auto-Layout Importer",
+  "id": "pixellens-autolayout-importer",
+  "api": "1.0.0",
+  "main": "code.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": [
+      "https://generativelanguage.googleapis.com",
+      "https://api.openai.com"
+    ],
+    "devAllowedDomains": [
+      "http://localhost:4789",
+      "http://localhost:11434"
+    ],
+    "reasoning": "Connects optionally to the user's localhost PixelLens bridge (localhost:4789) for 1-click Chrome push & URL capture, local Ollama (localhost:11434), or user-supplied Gemini/OpenAI API keys for screenshot-to-Auto-Layout."
+  }
+}

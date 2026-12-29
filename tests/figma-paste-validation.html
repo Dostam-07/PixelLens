@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>PixelLens Figma paste validation</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 32px; color: #18212b; }
+  button, textarea { font: inherit; margin: 6px 0; }
+  textarea { display: block; width: 340px; height: 48px; }
+  #sample { width: 320px; padding: 20px; background: #e6f3f2; border-radius: 12px; }
+  #sample h2 { font: 700 28px/36px Arial, sans-serif; margin: 0 0 8px; }
+  #sample p { font: 16px/24px Arial, sans-serif; margin: 0; }
+  #rtl-sample { width: 360px; padding: 20px; background: #f1eafa; font: 22px/32px Arial, sans-serif; }
+  #rtl-sample p { margin: 0 0 8px; }
+</style>
+<h1>Figma paste validation</h1>
+<p>Copy a simple shape from the blank Figma draft, then paste it into the field. Only the schema is kept in memory until this page closes.</p>
+<textarea id="schema" placeholder="Paste Figma shape here"></textarea>
+<p id="status" role="status">Waiting for a Figma shape.</p>
+<button id="native" disabled>Copy native sample</button>
+<button id="rtl-native" disabled>Copy RTL native sample</button>
+<button id="svg">Copy SVG sample</button>
+<div id="sample"><h2>PixelLens sample</h2><p>Editable text for paste validation.</p></div>
+<div id="rtl-sample" dir="rtl" lang="ar"><p>مرحبا بالعالم <span dir="ltr">Hello 123</span></p><p lang="he">שלום עולם <span dir="ltr">Design 456</span></p></div>
+<script src="/extension/utils.js"></script>
+<script src="/extension/figma-engine.js"></script>
+<script src="/extension/kiwi-writer.js"></script>
+<script>
+  let encoded = null, rtlEncoded = null;
+  const status = document.getElementById('status');
+  document.getElementById('schema').addEventListener('paste', async e => {
+    e.preventDefault();
+    try {
+      const schema = PLKiwi.extractSchemaFromClipboardHtml(e.clipboardData.getData('text/html'));
+      const capture = await PLFigma.captureLayoutJson(document.getElementById('sample'));
+      encoded = await PLKiwi.encodeLayoutToClipboardHtml(capture.payload, schema);
+      const rtlCapture = await PLFigma.captureLayoutJson(document.getElementById('rtl-sample'), { rtlShapes: true });
+      rtlEncoded = await PLKiwi.encodeLayoutToClipboardHtml(rtlCapture.payload, schema);
+      document.getElementById('native').disabled = false;
+      document.getElementById('rtl-native').disabled = false;
+      status.textContent = `Native sample ready (${encoded.nodes} layers).`;
+    } catch (err) { status.textContent = `Could not prepare native sample: ${err.message}`; }
+  });
+  document.getElementById('native').onclick = async () => {
+    status.textContent = await PLUtils.copyHtml(encoded.html) ? 'Native sample copied.' : 'Copy failed.';
+  };
+  document.getElementById('rtl-native').onclick = async () => {
+    status.textContent = await PLUtils.copyHtml(rtlEncoded.html) ? 'RTL native sample copied.' : 'Copy failed.';
+  };
+  document.getElementById('svg').onclick = async () => {
+    try {
+      const capture = await PLFigma.captureSvg(document.getElementById('sample'));
+      status.textContent = await PLUtils.copyText(capture.svg) ? 'SVG sample copied.' : 'Copy failed.';
+    } catch (err) { status.textContent = err.message; }
+  };
+</script>
+</html>

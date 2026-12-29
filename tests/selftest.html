@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PixelLens Phase 0 self-test</title>
+<meta property="og:title" content="PixelLens OG Title">
+<meta property="og:description" content="Open graph description for tests">
+<meta property="og:image" content="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jK2kAAAAASUVORK5CYII=">
+<meta name="twitter:title" content="PixelLens X Title">
+<meta name="twitter:description" content="Twitter card description">
+<meta name="twitter:image" content="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jK2kAAAAASUVORK5CYII=">
+<link rel="stylesheet" href="/extension/content.css">
+<style>
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #f6f7fb; color: #111; }
+  #fixture { width: 1024px; background: #fff; padding: 24px; box-sizing: border-box; }
+  #fixture header { display: flex; justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid #ddd; }
+  #fixture h1 { font-size: 42px; line-height: 1.1; margin: 24px 0 8px; color: #16233a; }
+  #fixture .accent { color: #1a9d54; --brand: #1a9d54; animation: float 2s ease-in-out infinite alternate; transition: color 0.2s ease; }
+  #fixture .accent:hover { color: #0f7a3d; }
+  @keyframes float { 0% { transform: translateY(0) } 100% { transform: translateY(-6px) } }
+  #fixture .state-btn { padding:8px 12px;margin-top:8px }
+  #fixture .state-btn:hover { background:#dcfce7 }
+  #fixture .state-btn:disabled { opacity:.4 }
+  #fixture .state-btn[data-loading] { opacity:.6 }
+  #fixture .state-btn.error { border-color:#f87171 }
+  #fixture .state-btn:focus-within { outline:2px solid #38bdf8 }
+  #fixture p.lede { font-size: 16px; color: #444; }
+  #fixture .tabs { display: flex; gap: 8px; margin: 18px 0 10px; }
+  #fixture .tabs span { padding: 6px 10px; border: 1px solid #d5d9e2; border-radius: 6px; font-size: 12px; }
+  #fixture .panel { border: 1px solid #d5d9e2; border-radius: 10px; padding: 16px; min-height: 120px; background: linear-gradient(135deg, #fdf4ff, #eef6ff); }
+  #fixture .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px; }
+  #fixture .card { padding: 14px; border-radius: 8px; background: #f8fafc; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  #fixture .card strong { display: block; margin-bottom: 4px; }
+  #fixture footer { margin-top: 20px; padding: 14px; border-radius: 8px; background: #b06a86; color: #fff; }
+  #asset-fixture .background-asset { width: 40px; height: 40px; background-image: url('data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%3E%3C/svg%3E'); }
+  #results { position: fixed; right: 8px; top: 8px; width: 340px; max-height: 90vh; overflow: auto; z-index: 9;
+             background: rgba(12,16,24,.94); color: #dbe4f0; padding: 10px; border-radius: 8px; font: 12px ui-monospace, monospace; }
+  .pass { color: #86efac; } .fail { color: #fca5a5; }
+</style>
+</head>
+<body>
+<div id="pl-selftest-results">Running…</div>
+
+<div id="fixture">
+  <header><strong>PixelLens Demo</strong><span>Features · Pricing · Contact</span></header>
+  <h1>Love a website’s design? <span class="accent">Pick its colors.</span></h1>
+  <p class="lede">Learn from any website you love, inspect and copy every pixel.</p>
+  <div class="tabs"><span>Copy to Figma</span><span>Design.md</span><span>Responsive</span></div>
+  <div class="panel">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-label="icon"><circle cx="14" cy="14" r="12" fill="#1a9d54"/></svg>
+    <p>Editable text inside a gradient panel with a vector icon.</p>
+    <img alt="pixel" width="12" height="12" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jK2kAAAAASUVORK5CYII=">
+  </div>
+  <button class="state-btn" data-loading>Save changes</button>
+  <div class="cards">
+    <div class="card"><strong>Inspect</strong><span>Box model, fonts, colors</span></div>
+    <div class="card"><strong>Measure</strong><span>Exact pixel gaps</span></div>
+    <div class="card"><strong>Export</strong><span>Tailwind, HTML, React</span></div>
+  </div>
+  <footer>Start learning from any website.</footer>
+</div>
+
+<div id="rtl-fixture" dir="rtl" style="width:420px;padding:12px;background:#fff;border:1px solid #d5d9e2">
+  <p style="font-size:22px">مرحبا بالعالم Hello 123</p>
+  <p style="font-size:14px">URL: https://example.com/a?b=1</p>
+</div>
+
+<div id="empty-fixture" style="width:200px;height:80px"></div>
+<div id="asset-fixture"><div class="background-asset"></div></div>
+
+<script>
+const __shotCanvas = document.createElement('canvas'); __shotCanvas.width = 800; __shotCanvas.height = 600;
+__shotCanvas.getContext('2d').fillRect(0, 0, 800, 600);
+const __shotUrl = __shotCanvas.toDataURL('image/png');
+window.chrome = {
+  runtime: {
+    id: 'selftest',
+    onMessage: { addListener() {}, removeListener() {} },
+    sendMessage: (msg) => Promise.resolve(msg && msg.type === 'PL_CAPTURE_TAB'
+      ? { url: __shotUrl }
+      : null)
+  },
+  storage: { local: { get: (k, cb) => { const r = {}; if (cb) cb(r); return Promise.resolve(r); }, set: (o, cb) => { if (cb) cb(); return Promise.resolve(); }, remove: (k, cb) => { if (cb) cb(); return Promise.resolve(); } } }
+};
+</script>
+<script src="/extension/utils.js"></script>
+<script src="/extension/figma-engine.js"></script>
+<script src="/extension/kiwi-writer.js"></script>
+<script src="/extension/export-engine.js"></script>
+<script src="/extension/design-md-engine.js"></script>
+<script src="/extension/content.js"></script>
+<script>
+(async () => {
+  const results = [];
+  const check = (name, fn) => {
+    try {
+      const r = fn();
+      const ok = r === true || (r && r.ok === true);
+      results.push({ name, ok, detail: ok ? (r.detail || '') : (r && r.detail) || 'assertion failed' });
+    } catch (e) {
+      results.push({ name, ok: false, detail: String(e && e.message || e) });
+    }
+  };
+  const assert = (cond, detail) => ({ ok: !!cond, detail });
+
+  const fixture = document.getElementById('fixture');
+  let svg = null, layout = null, emptySvg = null;
+
+  // 1. HTML-only clipboard (the blank-paste regression)
+  try {
+    const payload = '<span data-payload="pixelens-selftest">PAYLOAD-42</span>';
+    const wrote = await window.PLUtils.copyHtml(payload, ' ');
+    let items = [];
+    for (let i = 0; i < 4 && !items.length; i++) {
+      try { items = await navigator.clipboard.read(); } catch (_) { await new Promise(r => setTimeout(r, 250)); }
+    }
+    const types = items.flatMap(i => Array.from(i.types || []));
+    let html = '';
+    for (const it of items) if (it.types.includes('text/html')) html = await (await it.getType('text/html')).text();
+    check('clipboard_html_only', () => assert(wrote && types.includes('text/html') && !types.includes('text/plain') && /PAYLOAD-42/.test(html),
+      `wrote=${wrote}, types=[${types.join(',')}], bytes=${html.length}`));
+  } catch (e) {
+    check('clipboard_html_only', () => ({ ok: false, detail: String(e && e.message || e) }));
+  }
+
+  // 2. Editable SVG capture
+  try {
+    svg = await window.PLFigma.captureSvg(fixture);
+    check('svg_capture_nonempty', () => assert(svg.nodes > 8 && svg.svg.length > 2000 && /<text/.test(svg.svg) && /Pick its colors/.test(svg.svg.replace(/&#x27;|&apos;/g, "'")),
+      `nodes=${svg.nodes}, bytes=${svg.svg.length}`));
+  } catch (e) { check('svg_capture_nonempty', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 3. Auto-Layout JSON capture
+  try {
+    layout = await window.PLFigma.captureLayoutJson(fixture);
+    check('layout_capture_nonempty', () => assert(layout.nodes > 8 && layout.payload && layout.payload.root && layout.json.length > 2000 && /Inspect/.test(layout.json),
+      `nodes=${layout.nodes}, bytes=${layout.json.length}`));
+  } catch (e) { check('layout_capture_nonempty', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 4. SVG fallback clipboard (plain text path)
+  if (svg) {
+    try {
+      const ok = await window.PLUtils.copyText(svg.svg);
+      const txt = await navigator.clipboard.readText();
+      check('svg_clipboard', () => assert(ok && /^<svg/.test(txt) && txt.length > 2000, `bytes=${txt.length}`));
+    } catch (e) { check('svg_clipboard', () => ({ ok: false, detail: String(e && e.message || e) })); }
+  }
+
+  // 5. Blank-capture guard threshold: empty element must produce <2 nodes
+  try {
+    emptySvg = await window.PLFigma.captureSvg(document.getElementById('empty-fixture'));
+    check('blank_capture_detected', () => assert(emptySvg.nodes < 2, `emptyNodes=${emptySvg.nodes}`));
+  } catch (e) { check('blank_capture_detected', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 6. Export engine: all five formats + score
+  try {
+    await window.PLExport.prepare(document);
+    const exp = window.PLExport.build(fixture);
+    const texts = exp.formats.map(f => ({ f, t: exp.text(f) }));
+    const m = await exp.measure();
+    check('export_formats', () => assert(exp.formats.length === 5 && texts.every(x => x.t && x.t.length > 40) && m.score > 0,
+      `formats=[${exp.formats.join(',')}], score=${m.score}`));
+    let elTypes = [];
+    try {
+      const ej = JSON.parse(exp.text('elementor'));
+      const walk = arr => (arr || []).flatMap(e => [e.widgetType || e.elType, ...walk(e.elements)]);
+      elTypes = [...new Set(walk(ej.content).filter(Boolean))];
+    } catch (_) {}
+    check('elementor_native_widgets', () => assert(['heading','image','button','text-editor','container'].every(t => elTypes.includes(t)),
+      `types=[${elTypes.join(',')}]`));
+  } catch (e) { check('export_formats', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 7. DESIGN.md generator
+  try {
+    const model = window.PLDesign.extract();
+    const md = window.PLDesign.markdown(model);
+    check('design_md', () => assert(md.length > 1500 && /^#/m.test(md), `bytes=${md.length}`));
+    const frontmatter = md.match(/^---\n([\s\S]*?)\n---\n/);
+    check('design_md_frontmatter', () => assert(!!frontmatter &&
+      ['version:', 'name:', 'colors:', 'typography:', 'spacing:'].every(k => frontmatter[1].includes(k)),
+      'Structured design tokens in YAML frontmatter'));
+    const wanted = [':disabled', ':loading', ':error', ':focus-within'];
+    check('design_md_states', () => assert(wanted.every(s => md.includes(s)),
+      `states=${wanted.filter(s => md.includes(s)).join(',')}, comps=${(model.comps || []).length}`));
+  } catch (e) { check('design_md', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 8. RTL + mixed-script capture and metric-based baseline
+  try {
+    const rtl = await window.PLFigma.captureLayoutJson(document.getElementById('rtl-fixture'));
+    const off = window.PLFigma._textBaselineOffset(getComputedStyle(document.querySelector('#fixture h1')), 42, 700, 'Inter');
+    check('rtl_mixed_script', () => assert(rtl.nodes >= 2 && /"rtl":true/.test(rtl.json) && /"dir":"rtl"/.test(rtl.json) && /"dir":"ltr"/.test(rtl.json) && Number.isFinite(off) && off > 20 && off < 60,
+      `nodes=${rtl.nodes}, rtlRuns=${/"dir":"rtl"/.test(rtl.json)}, ltrRuns=${/"dir":"ltr"/.test(rtl.json)}, baseline=${off && off.toFixed(1)}`));
+  } catch (e) { check('rtl_mixed_script', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 9. Captured SVG must actually rasterise to non-blank pixels
+  if (svg) {
+    try {
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.svg);
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+      const c = document.createElement('canvas'); c.width = 320; c.height = 200;
+      const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, c.width, c.height);
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      let painted = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 8 && (d[i] < 245 || d[i + 1] < 245 || d[i + 2] < 245)) painted++;
+      check('svg_rasterises', () => assert(painted > 300, `paintedPixels=${painted}`));
+    } catch (e) { check('svg_rasterises', () => ({ ok: false, detail: String(e && e.message || e) })); }
+  }
+
+  // 10. Phase 1 UI: scope buttons, tray, desktop label
+  const waitFor = async (fn, ms = 8000) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise(r => setTimeout(r, 100)); }
+    return false;
+  };
+  check('figma_tray_ui', () => {
+    const elBtn = document.querySelector('#pl-figma-bar [data-figscope="element"]');
+    elBtn.click();
+    const switched = elBtn.classList.contains('pl-fig-scope-active') && document.getElementById('pl-figma-bar').style.display === 'none';
+    document.querySelector('#pl-figma-bar [data-figscope="page"]').click();
+    const back = document.querySelector('#pl-figma-bar [data-figscope="page"]').classList.contains('pl-fig-scope-active');
+    return assert(
+      switched && back &&
+      document.querySelectorAll('#pl-figma-bar [data-figscope]').length === 2 &&
+      document.getElementById('pl-fig-tray') &&
+      document.getElementById('pl-schema-prompt') &&
+      /this window/.test(document.querySelector('#pl-fig-kind option[value=desktop]').textContent),
+      `scopeSwitch=${switched}, back=${back}, desktopLabel=${document.querySelector('#pl-fig-kind option[value=desktop]').textContent}`);
+  });
+
+  // 11. Quick Copy uses SVG even when a native schema was previously saved.
+  try {
+    window.__plToggle();
+    document.querySelector('#pl-figma-bar [data-figscope="page"]').click();
+    const get = chrome.storage.local.get;
+    chrome.storage.local.get = async () => ({ pl_user_figma_schema: { schemaDeflatedB64: 'saved-schema' } });
+    try {
+      document.querySelector('#pl-fig-kiwi').click();
+      const shown = await waitFor(() => document.querySelectorAll('#pl-fig-tray [data-cap]').length >= 1, 12000);
+      const copied = shown ? await navigator.clipboard.readText() : '';
+      const promptShown = document.getElementById('pl-schema-prompt').style.display === 'flex';
+      check('tray_capture_flow', () => assert(shown && !promptShown && /^<svg/.test(copied) &&
+        document.querySelector('#pl-fig-copy-format').value === 'svg',
+        `captures=${document.querySelectorAll('#pl-fig-tray [data-cap]').length}, SVG=${copied.length}, schemaPrompt=${promptShown}`));
+    } finally { chrome.storage.local.get = get; }
+  } catch (e) { check('tray_capture_flow', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 12. Copy all appears at 2 captures and writes a non-empty combined payload
+  try {
+    document.querySelector('#pl-fig-kiwi').click();
+    const two = await waitFor(() => document.querySelectorAll('#pl-fig-tray [data-cap]').length >= 2, 12000);
+    const btn = document.getElementById('pl-fig-copyall');
+    if (two && btn) btn.click();
+    let txt = '';
+    if (two && btn) {
+      for (let i = 0; i < 50; i++) {
+        txt = await navigator.clipboard.readText();
+        if (txt.includes('id="capture-1-')) break;
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }
+    check('copy_all', () => assert(two && !!btn && txt.includes('id="capture-0-') && txt.includes('id="capture-1-'),
+      `captures=${document.querySelectorAll('#pl-fig-tray [data-cap]').length}, copyAllBytes=${txt.length}`));
+  } catch (e) { check('copy_all', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // Save SVG retains the same rendered content as Quick Copy.
+  try {
+    const save = PLUtils.saveBlob;
+    let saved;
+    PLUtils.saveBlob = async (blob, name) => { saved = { blob, name }; return true; };
+    try {
+      document.querySelector('#pl-figma-bar [data-figscope="page"]').click();
+      document.querySelector('#pl-fig-save-svg').click();
+      await waitFor(() => !!saved, 12000);
+      const text = saved ? await saved.blob.text() : '';
+      check('save_svg_fallback', () => assert(saved?.name.endsWith('.svg') && /^<svg/.test(text) && /<text/.test(text),
+        `file=${saved?.name}, bytes=${text.length}`));
+    } finally { PLUtils.saveBlob = save; }
+  } catch (e) { check('save_svg_fallback', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 13. Phase 2 UI: inspector card rows, Element tab sections, animation tools, preview presets
+  try {
+    const accent = document.querySelector('#fixture .accent');
+    const ar = accent.getBoundingClientRect();
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: ar.left + 10, clientY: ar.top + 10 }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, code: 'Space', key: ' ' }));
+    await waitFor(() => !!document.querySelector('.pl-pinned-card'), 3000);
+    const card = document.querySelector('.pl-pinned-card');
+    const cardText = card ? card.textContent : '';
+    check('inspector_card_rows', () => assert(card && /Box Model/.test(cardText) && /Margin/.test(cardText) && /CSS vars/.test(cardText) && /Copy for Figma/.test(cardText) && /Space to pin/.test(document.getElementById('pl-panel').textContent || ''),
+      `card=${!!card}, rows=${/Box Model/.test(cardText) && /Margin/.test(cardText) && /CSS vars/.test(cardText)}, text=${cardText.slice(0, 220)}`));
+
+    accent.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: ar.left + 10, clientY: ar.top + 10 }));
+    document.querySelector('#pl-toolbar [data-act="sidepanel"]').click();
+    const animSec = await waitFor(() => document.getElementById('pl-el-anim-sec'), 5000);
+    const bodyText = document.getElementById('pl-sp-body').textContent;
+    const colors = document.querySelectorAll('#pl-sp-body [data-el-color]').length;
+    const opts = document.querySelectorAll('#pl-el-cfmt option').length;
+    const floatCard = document.querySelector('[data-el-anim]');
+    check('element_tab_sections', () => assert(animSec && /Box Model/.test(bodyText) && /Transitions/.test(bodyText) && /State styles/.test(bodyText) && colors >= 2 && opts === 6 && !!floatCard && /float/.test(floatCard.textContent),
+      `sections=${/Box Model/.test(bodyText) && /Transitions/.test(bodyText)}, colors=${colors}, formats=${opts}, animCard=${!!floatCard}, text=${bodyText.slice(0, 220)}`));
+
+    document.querySelector('#pl-el-anim-copy-all').click();
+    const brief = await navigator.clipboard.readText();
+    check('animation_brief', () => assert(/Animations on/.test(brief) && /float/.test(brief) && /Keyframes/.test(brief), `bytes=${brief.length}, text=${brief.slice(0, 220)}`));
+    document.querySelector('#pl-el-anim-replay').click();
+    document.querySelector('#pl-el-anim-rescan').click();
+    await waitFor(() => !!document.getElementById('pl-el-anim-sec'), 3000);
+    check('animation_tools', () => assert(!!document.getElementById('pl-el-anim-replay') && !!document.getElementById('pl-el-anim-rescan'), 'replay/rescan rendered'));
+
+    document.querySelector('#pl-xp-full').click();
+    await waitFor(() => !!document.getElementById('pl-xpm-frame'), 3000);
+    const vps = document.querySelectorAll('[data-xpm-vp]').length;
+    document.querySelector('[data-xpm-vp="phone"]').click();
+    await waitFor(() => { const f = document.getElementById('pl-xpm-frame'); return f && /390px/.test(f.style.width); }, 3000);
+    const frame = document.getElementById('pl-xpm-frame');
+    check('preview_device_presets', () => assert(vps === 3 && frame && /390px/.test(frame.style.width), `presets=${vps}, width=${frame && frame.style.width}`));
+    document.querySelector('#pl-xpm-close').click();
+  } catch (e) { check('element_tab_sections', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 14. Phase 3 UI: responsive controls, per-device tools, single capture card, frame inspect
+  try {
+    window.__plResponsiveTest.open('/tests/responsive-fixture.html');
+    await waitFor(() => document.querySelectorAll('#pl-resp-body iframe').length >= 3, 6000);
+    const heads = document.querySelectorAll('.pl-resp-dev-head');
+    const controls = !!document.getElementById('pl-resp-reload') && !!document.getElementById('pl-resp-fit') &&
+      [...heads].every(h => h.querySelector('[data-shot]') && h.querySelector('[data-rot]') && h.querySelector('.pl-resp-icon'));
+    const thirdWidth = document.querySelectorAll('#pl-resp-body iframe')[2].style.width;
+    check('responsive_controls', () => assert(controls && /1920px/.test(thirdWidth), `heads=${heads.length}, desktop=${thirdWidth}`));
+
+    document.getElementById('pl-resp-fit').click();
+    await waitFor(() => !!document.getElementById('pl-resp-fit'), 3000);
+    document.querySelector('[data-rot="0"]').click();
+    await waitFor(() => /844px/.test(document.querySelector('#pl-resp-body iframe').style.width), 3000);
+    check('responsive_fit_rotate', () => assert(/844px/.test(document.querySelector('#pl-resp-body iframe').style.width),
+      `firstWidth=${document.querySelector('#pl-resp-body iframe').style.width}`));
+
+    const address = document.getElementById('pl-resp-url');
+    const enteredUrl = new URL('/tests/responsive-fixture.html?p1=address', location.href).href;
+    address.value = enteredUrl;
+    address.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+    document.getElementById('pl-resp-zm-in').click();
+    check('responsive_address_survives_render', () => assert(
+      document.getElementById('pl-resp-url').value === enteredUrl &&
+      [...document.querySelectorAll('#pl-resp-body iframe')].every(f => f.src === enteredUrl), enteredUrl));
+    const resize = document.querySelector('#pl-resp-body [data-resize="x"]');
+    const widthBefore = parseFloat(resize.parentElement.querySelector('iframe').style.width);
+    resize.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
+    check('responsive_resize_handle', () => assert(parseFloat(resize.parentElement.querySelector('iframe').style.width) === widthBefore + 10, `before=${widthBefore}`));
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, code: 'Digit1', key: '1' }));
+    const fr = document.querySelector('#pl-resp-body iframe');
+    await waitFor(() => fr.contentDocument && fr.contentDocument.querySelector('.card'), 5000);
+    fr.contentDocument.querySelector('.card').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitFor(() => document.getElementById('pl-panel').style.display === 'block', 3000);
+    check('frame_inspect', () => assert(/Box Model/.test(document.getElementById('pl-panel').textContent || ''),
+      `panel=${document.getElementById('pl-panel').style.display}`));
+
+    document.querySelector('#pl-toolbar [data-act="measure"]').click();
+    const cards = [...fr.contentDocument.querySelectorAll('.card')];
+    const clickCard = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    const a = cards[0].getBoundingClientRect(), b = cards[1].getBoundingClientRect(), c = cards[2].getBoundingClientRect();
+    clickCard(cards[0]); clickCard(cards[1]);
+    let labels = [...document.querySelectorAll('.pl-frame-measure-overlay .pl-dist-label')].map(n => n.textContent);
+    check('frame_horizontal_edge_gap', () => assert(labels.includes(`${Math.round(b.left - a.right)}px`), JSON.stringify(labels)));
+    clickCard(cards[0]); clickCard(cards[2]);
+    labels = [...document.querySelectorAll('.pl-frame-measure-overlay .pl-dist-label')].map(n => n.textContent);
+    check('frame_vertical_edge_gap', () => assert(labels.includes(`${Math.round(c.top - a.bottom)}px`), JSON.stringify(labels)));
+    document.querySelector('#pl-toolbar [data-act="inspect"]').click();
+
+    document.querySelector('[data-shot="0"]').click();
+    const cardShown = await waitFor(() => {
+      const c = document.getElementById('pl-resp-capture-card');
+      return !!c && !!c.querySelector('[data-cap-download]');
+    }, 20000);
+    const card = document.getElementById('pl-resp-capture-card');
+    const hasActions = card && card.querySelector('[data-cap-download]') && card.querySelector('[data-cap-figma]');
+    if (hasActions) card.querySelector('[data-cap-figma]').click();
+    const svgText = hasActions ? await navigator.clipboard.readText() : '';
+    check('single_screen_capture_card', () => assert(cardShown && hasActions && /<svg/.test(svgText),
+      `card=${cardShown}, actions=${!!hasActions}, svgBytes=${svgText.length}, toast=${(document.getElementById('pl-toast').textContent || '').slice(0,160)}, cap=${JSON.stringify(window.__plCaptureState || null)}`));
+    window.__plResponsiveTest.close();
+  } catch (e) { check('responsive_controls', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // P1. A pinned card keeps the element it described when the pointer moves.
+  {
+    const first = document.createElement('div'), other = document.createElement('div');
+    first.textContent = 'Pinned target'; other.textContent = 'Other target';
+    first.style.cssText = 'position:fixed;left:30px;top:100px;width:100px;height:40px;background:white;z-index:10000';
+    other.style.cssText = 'position:fixed;left:250px;top:100px;width:100px;height:40px;background:white;z-index:10000';
+    document.body.append(first, other);
+    const svgCapture = PLFigma.captureSvg, layoutCapture = PLFigma.captureLayoutJson;
+    let captured = null;
+    PLFigma.captureSvg = async el => { captured = el; return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>', nodes: 1, width: 10, height: 10 }; };
+    PLFigma.captureLayoutJson = async el => { captured = el; throw new Error('Test capture complete'); };
+    try {
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 50, clientY: 120 }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, code: 'Space', key: ' ' }));
+      const cards = [...document.querySelectorAll('.pl-pinned-card')];
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 270, clientY: 120 }));
+      cards.at(-1)?.querySelector('[data-card-figma]')?.click();
+      await waitFor(() => !!captured, 6000);
+      check('pinned_copy_uses_pinned_element', () => assert(captured === first, `captured=${captured?.textContent?.slice(0, 30)}`));
+      cards.at(-1)?.querySelector('.pl-pin-close')?.click();
+    } catch (e) { check('pinned_copy_uses_pinned_element', () => assert(false, String(e))); }
+    finally { PLFigma.captureSvg = svgCapture; PLFigma.captureLayoutJson = layoutCapture; first.remove(); other.remove(); }
+  }
+
+  {
+    const assets = PLUtils.collectPageAssets(document.getElementById('asset-fixture'));
+    check('css_background_assets', () => assert(assets.some(a => a.type === 'BACKGROUND' && a.url.startsWith('data:image/svg+xml')), `assets=${assets.length}`));
+    const family = PLUtils.estimateFontFamily({ fontFamily: 'PixelLensMissingFont, monospace', fontWeight: '400', fontStyle: 'normal' }, 'Test text');
+    check('font_fallback_estimate', () => assert(family === 'monospace', family));
+    document.querySelector('#pl-toolbar [data-act="grid-opts"]').click();
+    document.getElementById('pl-lg-add').click();
+    check('stacked_grids', () => assert(document.getElementById('pl-lg-layer').options.length === 2 && document.getElementById('pl-lg-overlay').children.length === 2, 'two grid layers'));
+    document.getElementById('pl-lg-remove').click();
+    document.getElementById('pl-lg-close').click();
+    document.querySelector('#pl-toolbar [data-act="grid"]').click();
+  }
+
+  // 15. Phase 4 UI: separate social preview cards
+  try {
+    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
+    await waitFor(() => document.querySelectorAll('.pl-social-card').length === 3, 5000);
+    const names = [...document.querySelectorAll('.pl-social-head')].map(n => n.textContent.trim());
+    check('social_preview_cards', () => assert(names.join(',') === 'Facebook,LinkedIn,X' && document.querySelectorAll('[data-social-img]').length === 3,
+      `cards=${names.join(',')}`));
+  } catch (e) { check('social_preview_cards', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 16. Kiwi encoder rejects a missing schema instead of emitting an empty payload
+  if (layout) {
+    try {
+      let threw = false;
+      try { await window.PLKiwi.encodeLayoutToClipboardHtml(layout.payload, { schemaDeflatedB64: null }); } catch (_) { threw = true; }
+      check('kiwi_missing_schema_guard', () => assert(threw, `threw=${threw}`));
+    } catch (e) { check('kiwi_missing_schema_guard', () => ({ ok: false, detail: String(e && e.message || e) })); }
+  }
+
+  {
+    const dock = document.getElementById('pl-toolbar');
+    const trigger = dock.querySelector('.pl-dock-trigger');
+    const menu = document.getElementById('pl-dock-menu');
+    trigger.click();
+    const opened = !menu.hidden && trigger.getAttribute('aria-expanded') === 'true';
+    menu.querySelector('[data-act="pause"]').click();
+    const paused = menu.hidden && menu.querySelector('[data-act="pause"]').getAttribute('aria-pressed') === 'true';
+    trigger.click(); menu.querySelector('[data-act="pause"]').click();
+    trigger.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    check('dock_menu_and_state', () => assert(opened && paused && menu.hidden && trigger.getAttribute('aria-expanded') === 'false', 'menu, pause and Escape'));
+    const inspect = dock.querySelector('[data-act="inspect"]');
+    const measure = dock.querySelector('[data-act="measure"]');
+    inspect.focus(); inspect.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    check('dock_keyboard_navigation', () => assert(document.activeElement === measure && inspect.hasAttribute('aria-pressed') && !!inspect.getAttribute('aria-label'), 'focus moves to Measure'));
+  }
+
+  // DESIGN.md preview and download feedback, without writing a real file.
+  try {
+    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
+    document.querySelector('#pl-sidepanel [data-pv="colors"]').click();
+    document.getElementById('pl-open-dmd').click();
+    const modal = document.getElementById('pl-ds-modal');
+    const colors = modal.querySelector('[data-design-tab="colors"]');
+    colors.click();
+    check('design_md_preview_tabs', () => assert(modal.style.display === 'flex' &&
+      colors.getAttribute('aria-selected') === 'true' && !!modal.querySelector('.pl-design-swatch'), 'Color token preview'));
+    const send = PLUtils.sendMsg;
+    let request;
+    try {
+      PLUtils.sendMsg = async msg => { request = msg; return { ok: true, id: 42 }; };
+      modal.querySelector('#pl-ds-dl').click();
+      await waitFor(() => modal.querySelector('.pl-design-status').textContent.includes('Download started'));
+      check('design_md_download_request', () => assert(request?.type === 'PL_DOWNLOAD_DESIGN' &&
+        request.text.startsWith('---\n') && modal.querySelector('.pl-design-status').textContent.includes('Download started'), 'Markdown sent to download handler'));
+      PLUtils.sendMsg = async () => ({ ok: false });
+      modal.querySelector('#pl-ds-dl').click();
+      await waitFor(() => modal.querySelector('.pl-design-status').textContent.includes('could not start'));
+      check('design_md_download_failure', () => assert(modal.querySelector('.pl-design-status').textContent.includes('could not start'), 'Failure shown'));
+    } finally { PLUtils.sendMsg = send; }
+    modal.querySelector('#pl-ds-close').click();
+  } catch (e) { check('design_md_preview_tabs', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  const failed = results.filter(r => !r.ok).length;
+  document.getElementById('pl-selftest-results').innerHTML = results.map(r =>
+    `<div class="${r.ok ? 'pass' : 'fail'}">${r.ok ? 'PASS' : 'FAIL'} ${r.name}<br><small>${r.detail.replace(/</g, '&lt;')}</small></div>`).join('') +
+    `<hr><strong>${results.length - failed}/${results.length} passed</strong>`;
+  window.__SELFTEST__ = { results, failed, passed: results.length - failed };
+  return window.__SELFTEST__;
+})().catch(e => {
+  window.__SELFTEST__ = { results: [], failed: 1, error: String(e && e.stack || e) };
+  return window.__SELFTEST__;
+});
+</script>
+</body>
+</html>
+

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon.png">
+  <link rel="shortcut icon" href="favicon.ico">
+  <title>Allow Cross-Origin Read – PixelLens</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: #0b0d12;
+      color: #f1f5f9;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    main { width: 100%; max-width: 390px; display: flex; flex-direction: column; gap: 14px; }
+    img { width: 40px; height: 40px; border-radius: 10px; }
+    h1 { margin: 0; font-size: 19px; font-weight: 650; }
+    p { margin: 0; color: #94a3b8; }
+    ul {
+      margin: 0; padding: 10px 12px; list-style: none;
+      border-radius: 10px; background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    li { font: 12.5px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; color: #93c5fd; overflow-wrap: anywhere; }
+    .actions { display: flex; gap: 8px; margin-top: 6px; }
+    button {
+      height: 40px; padding: 0 16px; border-radius: 10px;
+      border: 1px solid transparent; font: 600 13.5px/1 inherit; cursor: pointer;
+    }
+    #allow { flex: 1; background: #60a5fa; color: #090d16; }
+    #allow:hover { background: #93c5fd; }
+    #deny { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.14); color: #f1f5f9; }
+    button:disabled { opacity: 0.5; cursor: default; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="icons/icon48.png" alt="PixelLens">
+    <h1 id="title">Read cross-origin files</h1>
+    <p id="lead">This page serves assets from another origin that blocks page-level reads. Allow read access only for:</p>
+    <ul id="origins"></ul>
+    <p id="note">Reads happen locally inside your browser only when you export or copy.</p>
+    <div class="actions">
+      <button id="allow" type="button">Allow access</button>
+      <button id="deny" type="button">Not now</button>
+    </div>
+  </main>
+  <script src="permissions.js"></script>
+</body>
+</html>

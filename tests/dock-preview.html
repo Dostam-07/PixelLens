@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PixelLens dock preview</title>
+  <link rel="stylesheet" href="../extension/content.css">
+  <style>
+    body { margin: 0; background: #f3f4f7; color: #20283a; font: 16px/1.5 system-ui, sans-serif; }
+    main { max-width: 900px; margin: 0 auto; padding: 72px 28px 100px; }
+    .eyebrow { color: #4a5e86; font-size: 13px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { max-width: 650px; font-size: clamp(36px, 6vw, 68px); line-height: 1.05; letter-spacing: -.055em; margin: 12px 0; }
+    p { color: #526078; max-width: 550px; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 36px; }
+    article { border: 1px solid #d6dae4; border-radius: 14px; background: white; padding: 20px; }
+    article strong { display: block; margin-bottom: 5px; }
+    #pl-toast { display: none !important; }
+    @media (max-width: 600px) {
+      main { padding: 36px 20px 90px; }
+      .cards { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">Design workspace</div>
+    <h1>Explore the details.</h1>
+    <p>Preview the PixelLens tool dock over a sample page. The controls use the extension’s live styles and behavior.</p>
+    <section class="cards">
+      <article><strong>Inspect</strong>Review element styles.</article>
+      <article><strong>Measure</strong>Compare spacing and alignment.</article>
+      <article><strong>Capture</strong>Copy a layout to Figma.</article>
+    </section>
+  </main>
+  <script>
+    window.chrome = { runtime: { id: 'dock-preview', onMessage: { addListener() {}, removeListener() {} }, sendMessage: () => Promise.resolve(null) },
+      storage: { local: { get: () => Promise.resolve({}), set: () => Promise.resolve(), remove: () => Promise.resolve() } } };
+  </script>
+  <script src="../extension/utils.js"></script>
+  <script src="../extension/content.js"></script>
+  <script>window.__plToggle();</script>
+</body>
+</html>

@@ -131,9 +131,20 @@ async function requestHostOrigins(origins, tabId, purpose) {
     .filter(o => /^https?:\/\/[^/\s]+$/.test(o))
     .slice(0, 8);
   if (!list.length) return { ok: false };
-  await chrome.storage.session.set({
-    plHostGrant: { origins: list, tabId, purpose: purpose === 'images' ? 'images' : 'styles' }
-  });
+  try {
+    const missing = [];
+    for (const o of list) {
+      if (!(await chrome.permissions.contains({ origins: [`${o}/*`] }))) missing.push(o);
+    }
+    if (!missing.length) return { ok: true, alreadyGranted: true };
+    await chrome.storage.session.set({
+      plHostGrant: { origins: missing, tabId, purpose: purpose === 'images' ? 'images' : 'styles' }
+    });
+  } catch (_) {
+    await chrome.storage.session.set({
+      plHostGrant: { origins: list, tabId, purpose: purpose === 'images' ? 'images' : 'styles' }
+    });
+  }
   await chrome.windows.create({
     url: chrome.runtime.getURL(POPUP_PAGE),
     type: 'popup',
@@ -187,7 +198,7 @@ async function runPixelLens(tab, mode) {
         target: { tabId: tab.id },
         files: ['utils.js', 'content.js']
       });
-      await chrome.tabs.sendMessage(tab.id, { type: 'PL_ACTIVATE', mode: mode || 'inspect' }).catch(() => {});
+      await chrome.tabs.sendMessage(tab.id, { type: 'PL_ACTIVATE', mode }).catch(() => {});
     } catch (err) {
       console.warn('[PixelLens] Injection failed:', err);
     }
@@ -195,6 +206,21 @@ async function runPixelLens(tab, mode) {
 }
 
 chrome.action.onClicked.addListener(tab => runPixelLens(tab));
+
+const captureMenus = [
+  ['figma-page', 'Copy page to Figma'],
+  ['figma-element', 'Select element to copy']
+];
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    for (const [id, title] of captureMenus) {
+      chrome.contextMenus.create({ id, title, contexts: ['all'], documentUrlPatterns: ['http://*/*', 'https://*/*'] });
+    }
+  });
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (captureMenus.some(([id]) => id === info.menuItemId)) runPixelLens(tab, info.menuItemId);
+});
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command !== 'inspect' && command !== 'measure') return;

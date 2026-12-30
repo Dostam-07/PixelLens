@@ -12,7 +12,7 @@ Zero-dependency, open-source, privacy-first Chrome extension for inspecting CSS,
 ## Files
 - `manifest.json` — MV3 manifest (`activeTab`, `scripting`, `declarativeNetRequestWithHostAccess`, `storage`, `downloads`, `offscreen`, optional `http/https` host access)
 - `background.js` — Service worker for lazy script injection, tab-scoped DNR rules, CORS fetches, offscreen saves, and tab capture
-- `content.js` / `content.css` — Floating icon dock, overlays, Figma bar, live progress HUD, Side Panel, Responsive Mode, and modals
+- `content.js` / `content.css` — Capture dock with inline progress, overlays, Side Panel, Responsive Mode, and modals
 - `figma-engine.js` — Layered SVG & Auto-Layout JSON exporter (stacking-context order, Shadow DOM, `display: contents`, live iframe/WebGL map capture, AOS/scroll-reveal freeze, font weight clamping, `<input>`/`<textarea>`/`<select>` values)
 - `kiwi-writer.js` — Optional native Figma clipboard encoder (opt-in via `⋯ → Native Auto Layout…`, uses a locally stored user-supplied schema)
 - `export-engine.js` — 5-format code exporter (`Tailwind`, `HTML`, `React`, `Vue`, `Elementor`) with live preview and 60/40 match score

@@ -3,7 +3,8 @@
 // PixelLens Local Bridge Server (zero external npm dependencies, loopback-only)
 // Binds strictly to 127.0.0.1:4789 — enables:
 //   1) 1-click Chrome Extension -> Figma Plugin push (works on localhost & auth-gated apps)
-//   2) Direct URL capture (http://localhost:* or https://*) via installed Chrome/Edge headless CDP
+//   2) Direct URL capture (http://, https://, or file://) via installed Chrome/Edge headless CDP
+//   3) Direct attach to running Electron / Chromium / WebView apps via --remote-debugging-port
 
 const http = require('http');
 const fs = require('fs');
@@ -65,10 +66,95 @@ function readBody(req) {
   });
 }
 
+async function injectAndCaptureOnWs(pageWs, width, height, waitMs, navigateUrl) {
+  const ws = new WebSocket(pageWs);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  try {
+    let msgId = 1;
+    const pending = new Map();
+    ws.onmessage = ev => {
+      try {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.id && pending.has(msg.id)) {
+          const { res, rej } = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) rej(new Error(msg.error.message));
+          else res(msg.result);
+        }
+      } catch (_) {}
+    };
+    const send = (method, params = {}) => new Promise((res, rej) => {
+      const id = msgId++;
+      pending.set(id, { res, rej });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+    await send('Runtime.enable');
+    if (navigateUrl) {
+      await send('Page.enable');
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width <= 500 });
+      await send('Page.navigate', { url: navigateUrl });
+      await send('Runtime.evaluate', {
+        expression: `(async () => {
+          if (document.readyState !== 'complete') {
+            await new Promise(res => {
+              const t = setTimeout(res, 10000);
+              window.addEventListener('load', () => { clearTimeout(t); res(); }, { once: true });
+            });
+          }
+          if (document.fonts && document.fonts.ready) {
+            await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
+          }
+        })()`,
+        awaitPromise: true,
+        returnByValue: true
+      }).catch(() => {});
+      await new Promise(r => setTimeout(r, Math.max(800, Math.min(8000, waitMs || 1800))));
+    }
+
+    const utilsSrc = fs.readFileSync(path.join(EXT_DIR, 'utils.js'), 'utf8');
+    const figmaSrc = fs.readFileSync(path.join(EXT_DIR, 'figma-engine.js'), 'utf8');
+    await send('Runtime.evaluate', { expression: utilsSrc });
+    await send('Runtime.evaluate', { expression: figmaSrc });
+    const evalRes = await send('Runtime.evaluate', {
+      expression: `(async () => { const r = await window.PLFigma.captureLayoutJson(document.body); return JSON.stringify(r.payload); })()`,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    if (evalRes.exceptionDetails) {
+      throw new Error(evalRes.exceptionDetails.text || 'Page capture failed.');
+    }
+    return JSON.parse(evalRes.result.value);
+  } finally {
+    try { ws.close(); } catch (_) {}
+  }
+}
+
+async function listCdpTargets(port) {
+  const p = Number(port);
+  if (!Number.isInteger(p) || p < 1024 || p > 65535) throw new Error('Invalid loopback CDP port.');
+  const res = await fetch(`http://127.0.0.1:${p}/json/list`, { signal: AbortSignal.timeout(4000) });
+  if (!res.ok) throw new Error(`CDP HTTP ${res.status}`);
+  const list = await res.json();
+  return list
+    .filter(t => t && (t.type === 'page' || t.type === 'webview') && t.webSocketDebuggerUrl)
+    .map(t => ({ id: t.id, type: t.type, title: t.title || '', url: t.url || '', webSocketDebuggerUrl: t.webSocketDebuggerUrl }));
+}
+
+async function attachCdpAndCapture(port, targetId) {
+  if (typeof globalThis.WebSocket !== 'function') {
+    throw new Error('Node 22+ is required for built-in WebSocket CDP attach.');
+  }
+  const targets = await listCdpTargets(port);
+  if (!targets.length) throw new Error(`No inspectable Electron/Chromium windows found on 127.0.0.1:${port}.`);
+  const pick = (targetId && targets.find(t => t.id === targetId)) || targets[0];
+  return injectAndCaptureOnWs(pick.webSocketDebuggerUrl, 0, 0, 0, null);
+}
+
 async function captureUrlViaCdp(targetUrl, width, height, waitMs) {
   const parsed = new URL(targetUrl);
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Only http:// and https:// URLs are allowed.');
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'file:') {
+    throw new Error('Only http://, https://, and file:// URLs are allowed.');
   }
   const bin = findBrowserBinary();
   if (!bin) throw new Error('No Chrome/Edge binary found. Use the Chrome extension Push button instead.');
@@ -89,7 +175,6 @@ async function captureUrlViaCdp(targetUrl, width, height, waitMs) {
     'about:blank'
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
 
-  let ws;
   try {
     const wsUrl = await new Promise((resolve, reject) => {
       let buf = '';
@@ -102,71 +187,11 @@ async function captureUrlViaCdp(targetUrl, width, height, waitMs) {
       proc.on('exit', code => { clearTimeout(t); reject(new Error(`Browser exited early (${code})`)); });
     });
 
-    // Get the first page target WS URL
     const port = new URL(wsUrl).port;
-    const listRes = await fetch(`http://127.0.0.1:${port}/json/list`);
-    const pages = await listRes.json();
-    const pageWs = (pages.find(p => p.type === 'page') || pages[0])?.webSocketDebuggerUrl || wsUrl;
-
-    ws = new WebSocket(pageWs);
-    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-
-    let msgId = 1;
-    const pending = new Map();
-    ws.onmessage = ev => {
-      try {
-        const msg = JSON.parse(String(ev.data));
-        if (msg.id && pending.has(msg.id)) {
-          const { res, rej } = pending.get(msg.id);
-          pending.delete(msg.id);
-          if (msg.error) rej(new Error(msg.error.message));
-          else res(msg.result);
-        }
-      } catch (_) {}
-    };
-    const send = (method, params = {}) => new Promise((res, rej) => {
-      const id = msgId++;
-      pending.set(id, { res, rej });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-
-    await send('Page.enable');
-    await send('Runtime.enable');
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width <= 500 });
-    await send('Page.navigate', { url: targetUrl });
-    await send('Runtime.evaluate', {
-      expression: `(async () => {
-        if (document.readyState !== 'complete') {
-          await new Promise(res => {
-            const t = setTimeout(res, 10000);
-            window.addEventListener('load', () => { clearTimeout(t); res(); }, { once: true });
-          });
-        }
-        if (document.fonts && document.fonts.ready) {
-          await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
-        }
-      })()`,
-      awaitPromise: true,
-      returnByValue: true
-    }).catch(() => {});
-    await new Promise(r => setTimeout(r, Math.max(800, Math.min(8000, waitMs || 1800))));
-
-    // Inject PixelLens clean-room engines & capture Auto Layout JSON
-    const utilsSrc = fs.readFileSync(path.join(EXT_DIR, 'utils.js'), 'utf8');
-    const figmaSrc = fs.readFileSync(path.join(EXT_DIR, 'figma-engine.js'), 'utf8');
-    await send('Runtime.evaluate', { expression: utilsSrc });
-    await send('Runtime.evaluate', { expression: figmaSrc });
-    const evalRes = await send('Runtime.evaluate', {
-      expression: `(async () => { const r = await window.PLFigma.captureLayoutJson(document.body); return JSON.stringify(r.payload); })()`,
-      awaitPromise: true,
-      returnByValue: true
-    });
-    if (evalRes.exceptionDetails) {
-      throw new Error(evalRes.exceptionDetails.text || 'Page capture failed.');
-    }
-    return JSON.parse(evalRes.result.value);
+    const targets = await listCdpTargets(port);
+    const pageWs = (targets[0] && targets[0].webSocketDebuggerUrl) || wsUrl;
+    return await injectAndCaptureOnWs(pageWs, width, height, waitMs, targetUrl);
   } finally {
-    try { if (ws) ws.close(); } catch (_) {}
     try { proc.kill(); } catch (_) {}
     setTimeout(() => { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {} }, 300);
   }
@@ -217,6 +242,27 @@ function createBridgeServer() {
       } else {
         queuedPayload = null;
         sendJson(res, 200, { ok: true, data: null });
+      }
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/targets') {
+      try {
+        const targets = await listCdpTargets(url.searchParams.get('port'));
+        sendJson(res, 200, { ok: true, targets: targets.map(({ id, type, title, url: tUrl }) => ({ id, type, title, url: tUrl })) });
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err.message });
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/attach') {
+      try {
+        const body = JSON.parse(await readBody(req));
+        const data = await attachCdpAndCapture(body.port || 9222, body.targetId || '');
+        sendJson(res, 200, { ok: true, data });
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err.message });
       }
       return;
     }

@@ -113,7 +113,7 @@
       if (p === 'backdrop-filter' && val === 'none') continue;
       if (p === 'transform' && val === 'none') continue;
       if (p === 'background-image' && val === 'none') continue;
-      if (p === 'background-color' && /rgba\(\d+,\s*\d+,\s*\d+,\s*0\)/.test(val)) continue;
+      if (p === 'background-color' && !U.parseColor(val)) continue;
       if (/^border-(top|right|bottom|left)-style$/.test(p) && val === 'none') continue;
       if (/^border-(top|right|bottom|left)-width$/.test(p) && val === '0px') continue;
       if (/^border-.*-radius$/.test(p) && val === '0px') continue;

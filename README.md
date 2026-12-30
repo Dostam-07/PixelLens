@@ -4,7 +4,7 @@
 
 # PixelLens
 
-**Inspect any website. Measure spacing. Export code & `DESIGN.md`. Copy live pages, screenshots, or localhost apps straight into Figma Auto Layout.**
+**Inspect any website. Measure spacing like Figma. Audit colors & off-grid layouts. Export code & `DESIGN.md`. Copy live pages, screenshots, or localhost apps straight into Figma Auto Layout.**
 
 Open-source, zero-dependency, zero-telemetry Chrome Extension (MV3) + companion Figma Plugin (with Image → Auto Layout) + optional local bridge.
 
@@ -16,15 +16,42 @@ Open-source, zero-dependency, zero-telemetry Chrome Extension (MV3) + companion 
 
 <br />
 
-<img src="assets/hero-banner.png" alt="PixelLens running live on apple.com with minimal obsidian glass dock and Figma capture bar" width="100%" />
+<img src="assets/hero-banner.png" alt="PixelLens running live on apple.com with OLED dark glass dock and Figma capture bar" width="100%" />
 
 </div>
 
 ---
 
+## Redesigned Draggable Dock & Measure Strip
+
+Precision OLED dark-glass dock with zero overflow, tactile control hierarchy, a 6-dot **drag grip** (double-click to reset, auto-flips popovers and sub-strips downward near the top edge), inline **live viewport chip** (`Phone` / `Tablet` / `Desktop` / Tailwind `sm`–`2xl` presets), a single-row **Tools** bar, and a contextual **Measure Sub-Strip**.
+
+<p align="center">
+  <img src="assets/dock-redesign.png" alt="PixelLens redesigned bottom dock with drag grip, Desktop selector, Select element, luminous lavender Copy page to Figma CTA, overflow button flush inside border, live viewport chip, single-row Tools bar, Measure sub-strip, and hint pill" width="76%" />
+</p>
+
+---
+
+## Figma-Style Measure & Live Design QA
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/qa-measure-mode.png" alt="PixelLens Measure mode showing locked REF badge on Get Started button, 64px and 596px spacing pills, perpendicular dashed guide extensions, rulers, and Measure sub-strip" />
+      <br /><sub><b>Figma-style Measure Mode (<code>M</code>)</b> — instant hover spacing, <code>REF</code> lock, dashed diagonal extensions, <code>px/rem/%</code>, guides &amp; snap</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/qa-inspect-pinned.png" alt="PixelLens Inspect mode showing hollow box-model rings preserving dark and gradient colors, effective Bg hex, and pinned card with Aa glyph tile, struck-through missing font fallback, and visual Box-Model diagram" />
+      <br /><sub><b>Inspect &amp; Pinned Card (<code>1</code> / <code>Space</code>)</b> — hollow box-model rings, true CSS Color 4 &amp; effective <code>Bg</code>, <code>Aa</code> font stack &amp; box model</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Live Workflow Demo
 
-From one icon-only floating dock on live **`apple.com`**: pick a viewport (`Desktop 1920×1080`, `Tablet 820×1180`, `Mobile 390×844`, or `Custom`), click **Entire page** or **Select element**, watch real-time **1–100%** capture progress across animations, fonts, images, and maps, then press **`Ctrl+V`** straight in Figma.
+From the PixelLens bottom dock, pick a viewport (`Current`, `Desktop 1920×1080`, `Tablet 820×1180`, `Mobile 390×844`, or `Custom`), then click **Copy page to Figma** or **Select element**. The dock shows capture progress and the paste shortcut for your platform. *(Demo GIF shows the previous dock layout.)*
 
 <p align="center">
   <img src="assets/demo.gif" alt="PixelLens live capture progress HUD animation on apple.com from 16% to 91%, green copied toast, and captures tray" width="92%" />
@@ -46,29 +73,31 @@ Side-by-side comparison captured from live **`apple.com`** at **`1920 × 1080` D
 
 ## Highlights
 
-- **Minimal Obsidian Glass Dock:** Compact icon-only floating toolbar (`Inspect`, `Measure`, `Grid ⌄`, `Color ⌄`, `Figma`, `Responsive`, `Panel` | `Pause`, `Quit`, `Hide`) with hover tooltips and keyboard shortcuts.
+- **Draggable Capture-First Dock:**
+  - Drag anywhere using the left 6-dot grip; double-click resets to bottom-center (`pl_dock_pos` persisted). Automatically adds `.pl-top-dock` and flips tooltips, popovers, and the Measure strip downward when parked near the top of the screen.
+  - Inline live **viewport chip** (`1920 × 1080`) opens quick **Phone**, **Tablet**, **Desktop**, and **Tailwind Breakpoint** (`sm 640` – `2xl 1536`) presets.
+  - Open **Tools** for a crisp single-row bar: Inspect, Measure, Grid, Color, Responsive, Outlines (`Shift+O`), Panel, Shortcuts (`?`), Pause, Quit, and Hide.
+- **True CSS Color 4 Accuracy & Hollow Box-Model Overlay:**
+  - Accurately parses `lab()`, `oklch()`, `oklab()`, `lch()`, `color(display-p3 ...)`, `color-mix()`, `hsl()`, `rgb()`, and hex — using relative-color opaque sampling (`rgb(from ... r g b / 1)`) so low-alpha colors never suffer 8-bit premultiplied cyan/dark drift, while rejecting unresolved `var(...)` tokens.
+  - **Hollow CSS border-width rings** for margin, border, and padding eliminate double-stacked translucent haze so dark and gradient pages stay 100% color-true while inspecting.
+  - Shows **effective composited `Bg`** (`(eff)` when transparent, `raw → composited` when translucent, plus gradient and border swatches) and **opacity-scoped WCAG 2.1 contrast**.
+- **Figma-Style Measure (`M`), Guides & Design QA:**
+  - **Instant spacing on hover** even before locking a reference — plus click to lock **`REF`** (solid rose outline + `REF` pill) with **perpendicular dashed guide extensions** on diagonally offset elements. Press `Esc` or click again to unlock without quitting.
+  - Contextual **Measure Sub-Strip**: switch units (`px` | `rem` | `%` via `U`), pin `Inspect` card, toggle **Neighbours** (`N`), add **vertical (`V`) / horizontal (`Shift+H`) draggable magenta guides** with live gap labels between adjacent guides, arrow-key nudge (`1px` / `Shift+10px`), `Delete` to remove, **edge snap** (`S`), and **drag-to-draw snapping ruler box** (`≥ 10px`).
+  - **Color-coded Element Outlines (`Shift+O`):** blue layout containers, pink text, green media, amber interactive controls.
+  - **2-Color Contrast Pair Eyedropper:** inside the Color split menu — uses `EyeDropper` (with click-element computed-color fallback) to report exact WCAG ratio and `AAA` / `AA` / `AA Large` / `Fail` badge.
+  - **Upgraded Pinned Cards (`Space`):** `"Aa"` glyph tile, font source badge (`Google Fonts`, `Bunny Fonts`, `Adobe Fonts`, `next/font`, `System UI`, `Installed font`, `Web font`), **struck-through missing fallback stack**, and nested visual **Box-Model Diagram**.
+  - **Off-grid Audit (`Page → Overview`):** scans padding, margin, gap, and border-radius against `4px` or `8px` grids and highlights every matching outlier live on the page.
+  - **`?` Shortcuts Modal:** clean 2-column keyboard reference accessible from anywhere.
 - **Copy to Figma That Works Everywhere:**
-  - **Entire page** or **Select element** directly from the clean Figma bar, with live **1–100%** progress ring & stage labels.
-  - **CSS stacking-context paint order** (`z-index` + non-stacking-context wrappers like hero product tiles on `apple.com` keep headlines and CTAs crisply above full-bleed photos/videos).
-  - **Live cross-origin map & WebGL `<canvas>` capture** (`<iframe>` maps, embedded dashboards, and `preserveDrawingBuffer: false` canvases).
-  - **Scroll-reveal & animation recovery** (temporarily freezes CSS transitions, activates `.aos-init` → `.aos-animate`, and rescues mid-fade sections so nothing leaves blank vertical gaps).
-  - **Locked `100vh` SPA support** (unwraps `display: contents` & zero-size anchors, handles collapsed `0px` `body` workspaces, escapes `position: fixed` clipping, captures `<input>`/`<textarea>`/`<select>` values, and falls back to a crisp lossless visual snapshot for pure `<canvas>` apps so nothing ever pastes blank).
-  - **Smart font matching** (reads live `document.fonts` weight ranges to clamp unsupported cuts, maps CSS generics like `monospace → Roboto Mono`, strips Next.js `_Fallback` suffixes, preserves italics & `text-transform`, and supports multi-script/RTL text).
-  - **Multi-capture tray:** Mini thumbnail pill expands to view captures and run **Copy all (N)** side-by-side.
-- **Official-API Companion Figma Plugin (`figma-plugin/`):**
-  - Import `.pixellens.json`, `<svg>`, `.zip`, `.png`, or `.jpg` offline into **native Figma Auto Layout** (`HORIZONTAL`, `VERTICAL`, `WRAP`, `gap`, `padding`, `HUG`/`FILL`/`FIXED`, `ABSOLUTE`, editable text, gradients, shadows/blurs, independent borders/radii).
-  - **Lossless auto-tiling** for images larger than `4000px`.
-  - **Image → Auto Layout** (offline recursive XY-cut, plus optional BYO Ollama / Gemini / OpenAI Vision).
-  - **URL / Localhost Import** via the optional zero-dependency local bridge (`bridge/server.js`).
-- **Element Inspector (`1`) & Side Panel (`O`):**
-  - Box-model overlay, computed/source/Tailwind/React CSS, CSS variables, WCAG 2.1 contrast (`AAA`, `AA`, `AA Large`, `Fail`), `Space` to pin multiple cards, `↑`/`↓` parent/child traversal, and open Shadow DOM traversal.
+  - Right-click any webpage → **PixelLens → Copy page to Figma** or **Select element to copy**, even before opening the dock.
+  - CSS stacking-context paint order, live cross-origin map/WebGL `<canvas>` capture, scroll-reveal & animation recovery (`.pin-spacer` / `.aos-init` collapse & restore), locked `100vh` SPA support, smart `document.fonts` matching, and multi-capture **Copy all (N)** tray.
+- **Inspector (`1`), Side Panel (`O`), Responsive Mode (`R`), Media & Animations:**
+  - **Page → Contrast:** scans visible text across the page, sorts lowest ratios first, and clicks straight to highlight on page.
   - **5-format code export** (`Tailwind`, `HTML`, `React` with `.map()` list folding, `Vue` with `v-for` folding, and `Elementor` widgets) with live preview and **60/40 Geometry/Style Match Score**.
-  - Prominent **`Get DESIGN.md`** CTA + consolidated **Download All Design (`.zip`)** bundling tokens, breakpoints, hover/focus/active states, typography, `SKILL.md`, and assets.
-- **Measure (`M`), Layout Grid (`G`), Colors (`C`), Responsive Mode (`R`), Media & Animations:**
-  - Disjoint & nested gap measurements + DPR-scaled page rulers.
-  - Columns, rows, square grid, **Auto-detect Site Grid**, **Rhythm (4/8px)**, **Baseline**, and custom HSV/HSB picker.
-  - Native `EyeDropper` + Median Cut image palette extractor (`CSS vars`, `Tailwind v4/v3`, `JSON`, `Figma`).
-  - **22 responsive device presets** (default Desktop **`1920×1080`**), synced scroll/click/input, per-frame camera/rotate/inspect/measure, **Capture All ZIP**, and multi-frame Figma export.
+  - Prominent **`Get DESIGN.md`** CTA + consolidated **Download All Design (`.zip`)**.
+  - **Layout Grid (`G`)**: columns, rows, square grid, **Auto-detect Site Grid**, **Rhythm (4/8px)**, **Baseline**, and custom HSV/HSB picker.
+  - **22 responsive device presets** (default Desktop **`1920×1080`**), synced scroll/click/input, **Capture All ZIP**, and multi-frame Figma export.
   - **Page Fonts** (1,961 Google Fonts catalog, Track highlights, Type/Glyphs/Styles modal), **Page Colors** (18-hue × 50–950 shade matrix), **Media** (visible + hidden + `<video>` + ZIP), and **Animations** (scroll sweep, stagger deltas, Copy for AI).
 
 ---
@@ -88,10 +117,9 @@ The redesigned Figma-native companion plugin ([`figma-plugin/`](figma-plugin/REA
 | **OpenAI Vision** | High-accuracy screenshots | `gpt-4.1-mini` *(32K out, `gpt-5` option)* | Editable `TEXT` + `FRAME` + cropped photos |
 | **Local Ollama Vision** | Free local text & layout extraction | `llama3.2-vision` (`http://localhost:11434`) | Editable `TEXT` + `FRAME` + cropped photos |
 
-- **Smart full-page slicing:** Tall screenshots (`height > 1.45 × width`) automatically slice on flat horizontal background gutters (~`2200px` desktop, ~`950px` mobile) so text and cards aren't cut mid-line, then stack inside one full-height `VERTICAL` Auto Layout frame.
-- **Built for reliability & speed:** Fast low-thinking mode (`MINIMAL` / `LOW`), hard `65s` per-band timeout with **`Stop`** cancellation, automatic retry + fallback (`gemini-3.5-flash-lite → gemini-3.1-flash-lite → gemini-3.8-flash`) on `503`/`429`/`404`, **`safeParseVisionJson()`** auto-repair for malformed/truncated JSON, and graceful per-band image fallback so one hiccup never discards the whole page.
-- **Clean Figma output:** `HUG` vertical Auto Layout sizing prevents overlapping sections, short single-line labels keep `WIDTH_AND_HEIGHT` sizing (no mid-word wraps), and strict enum/RGB/crop validation keeps every Figma Plugin API call error-free.
-- **Large images (> 4000 px) & ZIPs:** Automatically slices oversized images into lossless `≤ 4000 px` tiles and prefers `.pixellens.json` native Auto Layout payloads inside `.zip` archives.
+- **Smart full-page slicing:** Tall screenshots (`height > 1.45 × width`) automatically slice on flat horizontal background gutters (~`2200px` desktop, ~`950px` mobile) and stack inside one full-height `VERTICAL` Auto Layout frame.
+- **Built for reliability & speed:** Low-thinking mode (`MINIMAL` / `LOW`), hard `65s` per-band timeout with **`Stop`** cancellation, automatic retry + fallback (`gemini-3.5-flash-lite → gemini-3.1-flash-lite → gemini-3.8-flash`) on `503`/`429`/`404`, **`safeParseVisionJson()`** auto-repair, and graceful per-band image fallback.
+- **Clean Figma output:** `HUG` vertical Auto Layout sizing, short single-line `WIDTH_AND_HEIGHT` text labels, strict enum/RGB/crop validation, automatic `≤ 4000 px` lossless image tiling, and `.pixellens.json` preference inside `.zip` archives.
 
 > **Tip:** For **1:1 pixel accuracy** on any website or `localhost` app you can open in Chrome, use **Quick Copy**, **Push to Figma Plugin**, or the **URL / Local** tab (reads the real DOM directly). Use **Image → AL** for flat screenshots/mockups with no live URL. API keys stay strictly in Figma's local `clientStorage`.
 
@@ -109,15 +137,14 @@ Listens strictly on **`http://localhost:4789`** (bound to `127.0.0.1` — requir
 
 | Workflow | How it works |
 | :--- | :--- |
-| **1-Click Chrome → Figma Push/Pull** | Open any tab (including auth-gated apps), press `F → ⋯ → Push to Figma Plugin`, then click **Pull** in the Figma Plugin (`POST /push` → `GET /pull`, expires after 5 min). |
-| **Direct URL / Localhost Import** | Open the plugin's **URL / Local** tab, enter any `http://localhost:PORT` or `https://` URL, choose **`Desktop (1920×1080)`**, `Tablet (820×1180)`, or `Mobile (390×844)`, and click **Import URL** (`POST /capture`). |
+| **1-Click Chrome → Figma Push/Pull** | Open the PixelLens dock, choose **⋯ → Push to Figma Plugin**, then click **Pull** in the Figma Plugin (`POST /push` → `GET /pull`, expires after 5 min). |
+| **Direct URL / Localhost / `file://` Import** | Open the plugin's **URL / Local** tab, enter any `http://localhost:PORT`, `https://`, or `file://` URL, choose **`Desktop (1920×1080)`**, `Tablet (820×1180)`, or `Mobile (390×844)`, and click **Import URL** (`POST /capture`). |
+| **Electron / Desktop App Capture** | Launch any Electron or Chromium desktop app with `--remote-debugging-port=9222`, list its windows via `GET /targets?port=9222`, and capture any live window via `POST /attach` (`{ "port": 9222 }`) — leaves the running app untouched. |
 | **Health Check** | `GET /health` reports bridge status, headless Chrome/Edge availability, and whether a pushed payload is queued. |
-
-**How URL capture works:** Launches your installed Chrome/Edge headless, waits for `document.readyState === 'complete'` and `document.fonts.ready`, injects `extension/utils.js` + `extension/figma-engine.js`, captures native Auto Layout JSON (`pixellens-figma`), and builds editable frames in Figma.
 
 ---
 
-## Screenshots
+## More Screenshots
 
 <table>
   <tr>
@@ -156,13 +183,13 @@ Listens strictly on **`http://localhost:4789`** (bound to `127.0.0.1` — requir
 1. Open **Figma Desktop**.
 2. Go to **Plugins → Development → Import plugin from manifest…**.
 3. Select **`figma-plugin/manifest.json`**.
-4. In Chrome, press **`F`** → **`⋯`** → **Copy Auto-Layout JSON** (or **Download `.pixellens.json`**) → paste/drop into the plugin and click **Import to Figma**.
+4. In Chrome, open the PixelLens dock and choose **`⋯`** → **Copy Auto-Layout JSON** (or **Download `.pixellens.json`**) → paste/drop into the plugin and click **Import to Figma**.
 
 ### 3. Local Bridge (Optional — 1-Click Push/Pull & Localhost Capture)
 ```bash
 node bridge/server.js
 ```
-Runs strictly on **`http://localhost:4789`** (bound to `127.0.0.1`) with zero npm dependencies. Click **`⋯ → Push to Figma Plugin`** in Chrome and **Pull** in Figma, or enter any `http://localhost:PORT` or `https://` URL inside the plugin's **URL / Local** tab. *(Requires Node 22+ for headless URL capture; see [Local Bridge](#local-bridge-bridgeserverjs) above.)*
+Runs strictly on **`http://localhost:4789`** (bound to `127.0.0.1`) with zero npm dependencies. Click **`⋯ → Push to Figma Plugin`** in Chrome and **Pull** in Figma, or enter any `http://localhost:PORT` or `https://` URL inside the plugin's **URL / Local** tab. *(Requires Node 22+ for headless URL capture.)*
 
 ---
 
@@ -172,17 +199,26 @@ Runs strictly on **`http://localhost:4789`** (bound to `127.0.0.1`) with zero np
 | :--- | :--- |
 | `Alt+R` | Toggle PixelLens on the active tab |
 | `1` | Element Inspector |
-| `Space` | Pin hovered element card (`Esc` removes) |
+| `Space` | Pin card (`Aa` glyph tile, font stack & box-model diagram) |
 | `↑` / `↓` | Move to parent / child element |
-| `M` | Distance Measurement & Rulers |
+| `M` | Figma-style Measure Mode + rulers + contextual sub-strip |
+| `U` | Cycle Measure units (`px` / `rem` / `%`) |
+| `N` | Toggle Neighbours spacing (Measure mode) |
+| `Alt` (hold) | Show parent spacing (Measure mode) |
+| `V` / `Shift+H` | Add vertical / horizontal draggable guide |
+| `S` | Toggle guide & drag-ruler edge snap |
+| `Arrows` / `Shift+Arrows` | Nudge focused guide by `1px` / `10px` |
+| `Delete` / `Backspace` | Delete focused guide |
 | `G` / `Shift+G` | Toggle Layout Grid / Grid Settings |
-| `C` / `Shift+C` | Eyedropper / Colors from Image |
-| `F` / `Shift+F` | Open Figma Bar / Quick Copy full page |
+| `C` / `Shift+C` | Eyedropper / Colors from Image (plus Contrast pair in menu) |
+| `F` / `Shift+F` | Toggle element selection / Copy full page to Figma |
 | `R` | Responsive Mode (22 presets) |
-| `O` | Toggle Side Panel (`Get DESIGN.md`) |
+| `O` | Toggle Side Panel (`Get DESIGN.md` + Off-grid Audit) |
+| `Shift+O` | Toggle color-coded Element Outlines |
 | `P` | Pause / Resume inspection |
 | `H` | Hide / Show dock |
-| `Esc` | Close active popover, modal, or PixelLens |
+| `?` | Toggle Shortcuts Help Modal |
+| `Esc` | Close top layer / unlock `REF` / quit PixelLens |
 
 ---
 
@@ -193,13 +229,13 @@ Runs strictly on **`http://localhost:4789`** (bound to `127.0.0.1`) with zero np
 ├── extension/        # Chrome Extension (Manifest V3, zero dependencies)
 │   ├── icons/        # 16/32/48/128px PNG icons & favicon
 │   ├── background.js # Service worker (injection, DNR, CORS proxy, tab capture)
-│   ├── content.js    # Floating dock, overlays, Figma bar, HUD, Side Panel, Responsive
-│   ├── content.css   # Scoped #pl-* dark glass styling
+│   ├── content.js    # Draggable dock, Measure/guides, overlays, Side Panel, Responsive Mode
+│   ├── content.css   # Scoped #pl-* OLED dark glass styling
 │   ├── figma-engine.js
 │   ├── kiwi-writer.js
 │   ├── export-engine.js
 │   ├── design-md-engine.js
-│   ├── utils.js
+│   ├── utils.js      # CSS Color 4 parser, opacity-aware contrast, font-stack & unit helpers
 │   ├── google-fonts.json
 │   ├── permissions.html / .js
 │   ├── save.html / .js
@@ -241,5 +277,4 @@ Issues and pull requests are welcome!
 
 ## License
 
-Released under the [MIT License](LICENSE).#   P i x e l L e n s  
- 
+Released under the [MIT License](LICENSE).

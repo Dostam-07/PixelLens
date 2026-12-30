@@ -72,10 +72,11 @@
 const __shotCanvas = document.createElement('canvas'); __shotCanvas.width = 800; __shotCanvas.height = 600;
 __shotCanvas.getContext('2d').fillRect(0, 0, 800, 600);
 const __shotUrl = __shotCanvas.toDataURL('image/png');
+let __pixelLensMessage;
 window.chrome = {
   runtime: {
     id: 'selftest',
-    onMessage: { addListener() {}, removeListener() {} },
+    onMessage: { addListener(fn) { __pixelLensMessage = fn; }, removeListener() {} },
     sendMessage: (msg) => Promise.resolve(msg && msg.type === 'PL_CAPTURE_TAB'
       ? { url: __shotUrl }
       : null)
@@ -207,60 +208,69 @@ window.chrome = {
     } catch (e) { check('svg_rasterises', () => ({ ok: false, detail: String(e && e.message || e) })); }
   }
 
-  // 10. Phase 1 UI: scope buttons, tray, desktop label
+  // 10. Capture dock: default mode, viewport selector and Escape
   const waitFor = async (fn, ms = 8000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise(r => setTimeout(r, 100)); }
     return false;
   };
-  check('figma_tray_ui', () => {
-    const elBtn = document.querySelector('#pl-figma-bar [data-figscope="element"]');
-    elBtn.click();
-    const switched = elBtn.classList.contains('pl-fig-scope-active') && document.getElementById('pl-figma-bar').style.display === 'none';
-    document.querySelector('#pl-figma-bar [data-figscope="page"]').click();
-    const back = document.querySelector('#pl-figma-bar [data-figscope="page"]').classList.contains('pl-fig-scope-active');
-    return assert(
-      switched && back &&
-      document.querySelectorAll('#pl-figma-bar [data-figscope]').length === 2 &&
-      document.getElementById('pl-fig-tray') &&
-      document.getElementById('pl-schema-prompt') &&
-      /this window/.test(document.querySelector('#pl-fig-kind option[value=desktop]').textContent),
-      `scopeSwitch=${switched}, back=${back}, desktopLabel=${document.querySelector('#pl-fig-kind option[value=desktop]').textContent}`);
+  window.__plToggle();
+  const escape = () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  const captureCount = document.getElementById('pl-fig-mini');
+  const copyPage = document.getElementById('pl-fig-kiwi');
+  const tools = document.getElementById('pl-fig-tools');
+  check('capture_dock_modes', () => {
+    const dock = document.getElementById('pl-figma-bar');
+    const btn = document.getElementById('pl-fig-select');
+    const normalClick = fixture.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    const collapsed = tools.getAttribute('aria-expanded') === 'false';
+    __pixelLensMessage({ type: 'PL_ACTIVATE', mode: 'figma-element' }, null, () => {});
+    const armed = btn.getAttribute('aria-pressed') === 'true';
+    escape();
+    const cancelled = btn.getAttribute('aria-pressed') === 'false' && document.activeElement === btn;
+    document.getElementById('pl-fig-size-btn').click();
+    document.querySelector('[data-fsize="live"]').click();
+    return assert(normalClick && collapsed && armed && cancelled && dock.style.display === 'flex' &&
+      document.getElementById('pl-fig-size-lbl').textContent === 'Current', 'page stays interactive until selection; Escape and viewport choice work');
   });
 
   // 11. Quick Copy uses SVG even when a native schema was previously saved.
   try {
-    window.__plToggle();
-    document.querySelector('#pl-figma-bar [data-figscope="page"]').click();
     const get = chrome.storage.local.get;
     chrome.storage.local.get = async () => ({ pl_user_figma_schema: { schemaDeflatedB64: 'saved-schema' } });
     try {
-      document.querySelector('#pl-fig-kiwi').click();
-      const shown = await waitFor(() => document.querySelectorAll('#pl-fig-tray [data-cap]').length >= 1, 12000);
+      __pixelLensMessage({ type: 'PL_ACTIVATE', mode: 'figma-page' }, null, () => {});
+      const shown = await waitFor(() => captureCount.textContent === '1 capture' && !copyPage.hasAttribute('aria-disabled'), 12000);
       const copied = shown ? await navigator.clipboard.readText() : '';
       const promptShown = document.getElementById('pl-schema-prompt').style.display === 'flex';
-      check('tray_capture_flow', () => assert(shown && !promptShown && /^<svg/.test(copied) &&
-        document.querySelector('#pl-fig-copy-format').value === 'svg',
-        `captures=${document.querySelectorAll('#pl-fig-tray [data-cap]').length}, SVG=${copied.length}, schemaPrompt=${promptShown}`));
+      const status = document.getElementById('pl-fig-status');
+      check('tray_capture_flow', () => assert(shown && !promptShown && /^<svg/.test(copied) && /paste with/i.test(status.textContent),
+        `count=${captureCount.textContent}, SVG=${copied.length}, status=${status.textContent}`));
     } finally { chrome.storage.local.get = get; }
   } catch (e) { check('tray_capture_flow', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
   // 12. Copy all appears at 2 captures and writes a non-empty combined payload
   try {
-    document.querySelector('#pl-fig-kiwi').click();
-    const two = await waitFor(() => document.querySelectorAll('#pl-fig-tray [data-cap]').length >= 2, 12000);
+    document.getElementById('pl-fig-select').click();
+    const header = fixture.querySelector('h1');
+    header.scrollIntoView({ block: 'center' });
+    const rect = header.getBoundingClientRect();
+    header.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: rect.left + 3, clientY: rect.top + 3 }));
+    const two = await waitFor(() => captureCount.textContent === '2 captures' && !copyPage.hasAttribute('aria-disabled'), 12000);
+    if (two) captureCount.click();
     const btn = document.getElementById('pl-fig-copyall');
     if (two && btn) btn.click();
     let txt = '';
     if (two && btn) {
       for (let i = 0; i < 50; i++) {
         txt = await navigator.clipboard.readText();
-        if (txt.includes('id="capture-1-')) break;
+        if (/<g transform="translate\([1-9]\d*,0\)">/.test(txt)) break;
         await new Promise(r => setTimeout(r, 100));
       }
     }
-    check('copy_all', () => assert(two && !!btn && txt.includes('id="capture-0-') && txt.includes('id="capture-1-'),
+    check('copy_all', () => assert(two && !!btn && txt.includes('<g transform="translate(0,0)">') && /<g transform="translate\([1-9]\d*,0\)">/.test(txt),
       `captures=${document.querySelectorAll('#pl-fig-tray [data-cap]').length}, copyAllBytes=${txt.length}`));
+    if (two) captureCount.click();
   } catch (e) { check('copy_all', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
   // Save SVG retains the same rendered content as Quick Copy.
@@ -269,7 +279,7 @@ window.chrome = {
     let saved;
     PLUtils.saveBlob = async (blob, name) => { saved = { blob, name }; return true; };
     try {
-      document.querySelector('#pl-figma-bar [data-figscope="page"]').click();
+      document.getElementById('pl-fig-more-btn').click();
       document.querySelector('#pl-fig-save-svg').click();
       await waitFor(() => !!saved, 12000);
       const text = saved ? await saved.blob.text() : '';
@@ -280,6 +290,9 @@ window.chrome = {
 
   // 13. Phase 2 UI: inspector card rows, Element tab sections, animation tools, preview presets
   try {
+    tools.click();
+    document.querySelector('#pl-toolbar [data-act="inspect"]').click();
+    window.scrollTo(0, 0);
     const accent = document.querySelector('#fixture .accent');
     const ar = accent.getBoundingClientRect();
     document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: ar.left + 10, clientY: ar.top + 10 }));
@@ -439,21 +452,42 @@ window.chrome = {
 
   {
     const dock = document.getElementById('pl-toolbar');
-    const trigger = dock.querySelector('.pl-dock-trigger');
-    const menu = document.getElementById('pl-dock-menu');
-    trigger.click();
-    const opened = !menu.hidden && trigger.getAttribute('aria-expanded') === 'true';
-    menu.querySelector('[data-act="pause"]').click();
-    const paused = menu.hidden && menu.querySelector('[data-act="pause"]').getAttribute('aria-pressed') === 'true';
-    trigger.click(); menu.querySelector('[data-act="pause"]').click();
-    trigger.click();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    check('dock_menu_and_state', () => assert(opened && paused && menu.hidden && trigger.getAttribute('aria-expanded') === 'false', 'menu, pause and Escape'));
+    const pause = dock.querySelector('[data-act="pause"]');
+    pause.click();
+    const paused = pause.getAttribute('aria-pressed') === 'true';
+    pause.click();
+    tools.click();
+    const collapsed = dock.style.display === 'none' && tools.getAttribute('aria-expanded') === 'false';
+    tools.click();
+    check('dock_tools_and_state', () => assert(paused && collapsed && tools.getAttribute('aria-expanded') === 'true', 'tools expand, pause works, tools collapse'));
     const inspect = dock.querySelector('[data-act="inspect"]');
     const measure = dock.querySelector('[data-act="measure"]');
     inspect.focus(); inspect.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     check('dock_keyboard_navigation', () => assert(document.activeElement === measure && inspect.hasAttribute('aria-pressed') && !!inspect.getAttribute('aria-label'), 'focus moves to Measure'));
   }
+
+  try {
+    const samples = document.createElement('div');
+    samples.innerHTML = `<p id="contrast-low" style="color:#fff;background:#fff">Low contrast sample</p>
+      <p id="contrast-high" style="color:#000;background:#fff">High contrast sample</p>
+      <p id="contrast-complex" style="color:#fff;background:linear-gradient(black,white)">Gradient sample</p>
+      <p style="opacity:0">Hidden contrast sample</p>`;
+    document.body.append(samples);
+    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
+    document.querySelector('#pl-sidepanel [data-pv="contrast"]').click();
+    const rows = [...document.querySelectorAll('.pl-contrast-row')];
+    const indexOf = text => rows.findIndex(row => row.textContent.includes(text));
+    const low = indexOf('Low contrast sample'), high = indexOf('High contrast sample'), complex = indexOf('Gradient sample');
+    rows[low]?.click();
+    const spot = document.getElementById('pl-pa-spot');
+    check('page_contrast_scan', () => assert(low >= 0 && low < complex && complex < high && /1\.00:1.*Fail/s.test(rows[low].textContent) &&
+      /Needs review/.test(rows[complex].textContent) && /21\.00:1.*AAA/s.test(rows[high].textContent) && indexOf('Hidden contrast sample') === -1 &&
+      spot.style.display === 'block' && Math.abs(spot.getBoundingClientRect().top - samples.firstElementChild.getBoundingClientRect().top + 3) < 1,
+      `low=${low}, review=${complex}, high=${high}, highlight=${spot.style.display}`));
+    samples.remove();
+    document.getElementById('pl-contrast-rescan').click();
+    check('page_contrast_rescan', () => assert(!document.getElementById('pl-sp-body').textContent.includes('Low contrast sample'), 'rescan drops removed text'));
+  } catch (e) { check('page_contrast_scan', () => ({ ok: false, detail: String(e) })); }
 
   // DESIGN.md preview and download feedback, without writing a real file.
   try {
@@ -494,4 +528,3 @@ window.chrome = {
 </script>
 </body>
 </html>
-

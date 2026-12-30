@@ -27,6 +27,16 @@
     panelWidth: 400,
     colorFmt: 'hex',
     exportFmt: 'tailwind',
+    unit: 'px',
+    snapOn: true,
+    nbrLock: false,
+    outlineOn: false,
+    guides: [],
+    focusedGuide: null,
+    dockPos: null,
+    auditStep: 4,
+    auditHlVal: null,
+    contrastPick: null,
     gridOn: false,
     grid: { type: 'columns', count: 12, margin: 40, gutter: 20, size: 16, color: '#0D99FF', opacity: 15 },
     grids: [], gridIndex: 0,
@@ -60,9 +70,14 @@
 
   // Load persisted preferences
   try {
-    chrome.storage.local.get(['pl_panel_width', 'pl_export_fmt', 'pl_grid', 'pl_grids', 'pl_grid_index']).then(r => {
+    chrome.storage.local.get(['pl_panel_width', 'pl_export_fmt', 'pl_grid', 'pl_grids', 'pl_grid_index', 'pl_dock_pos', 'pl_unit']).then(r => {
       if (r.pl_panel_width) S.panelWidth = U.clamp(Number(r.pl_panel_width) || 400, 300, 800);
       if (r.pl_export_fmt) S.exportFmt = r.pl_export_fmt;
+      if (['px', 'rem', '%'].includes(r.pl_unit)) S.unit = r.pl_unit;
+      if (r.pl_dock_pos && Number.isFinite(r.pl_dock_pos.x) && Number.isFinite(r.pl_dock_pos.y)) {
+        S.dockPos = { x: r.pl_dock_pos.x, y: r.pl_dock_pos.y };
+        applyDockPos(S.dockPos);
+      }
       if (r.pl_grid && typeof r.pl_grid === 'object') S.grid = { ...S.grid, ...r.pl_grid };
       S.grids = Array.isArray(r.pl_grids) && r.pl_grids.length ? r.pl_grids.slice(0, 8).map(g => ({ ...S.grid, ...g })) : [S.grid];
       S.gridIndex = U.clamp(Number(r.pl_grid_index) || 0, 0, S.grids.length - 1);
@@ -117,20 +132,22 @@
     play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5.5v13l11-6.5Z"/></svg>',
     hide: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
     power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>',
-    chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>'
+    chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>',
+    grip: '<svg viewBox="0 0 12 16" fill="currentColor"><circle cx="3.5" cy="3" r="1.3"/><circle cx="8.5" cy="3" r="1.3"/><circle cx="3.5" cy="8" r="1.3"/><circle cx="8.5" cy="8" r="1.3"/><circle cx="3.5" cy="13" r="1.3"/><circle cx="8.5" cy="13" r="1.3"/></svg>',
+    outline: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2"/><rect x="7" y="8" width="10" height="8" rx="1"/></svg>',
+    contrast: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/></svg>',
+    help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 1 1 3.9 2.2c-.9.5-1.4 1.1-1.4 2.1v.3"/><circle cx="12" cy="17" r=".8" fill="currentColor" stroke="none"/></svg>'
   };
 
   let colorTool = 'eyedropper';
   try { chrome.storage.local.get('pl_color_tool').then(r => { if (r.pl_color_tool) colorTool = r.pl_color_tool; }).catch(() => {}); } catch (_) {}
 
   // Figma tray / native-schema onboarding state
-  let figmaScope = 'page';
   let figmaCaptures = [];
-  let figmaCopyFormat = 'native';
+  let figmaBusy = false;
   let pendingFigmaTarget = null;
   const figmaTray = mk('div', 'pl-fig-tray');
   const schemaPrompt = mk('div', 'pl-schema-prompt');
-  const progressHud = mk('div', 'pl-progress-hud');
   const figSizePop = mk('div', 'pl-fig-size-pop');
   const figMorePop = mk('div', 'pl-fig-more-pop');
   let figmaSizeKind = 'desktop';
@@ -147,6 +164,7 @@
   colorMenu.innerHTML = `
     <button role="menuitemradio" data-ctool="eyedropper"><span class="pl-cm-check">${ICONS.check}</span><span class="pl-cm-ic">${ICONS.picker}</span><span class="pl-cm-lbl">Pick color</span><kbd>C</kbd></button>
     <button role="menuitemradio" data-ctool="imagepal"><span class="pl-cm-check">${ICONS.check}</span><span class="pl-cm-ic">${ICONS.image}</span><span class="pl-cm-lbl">Colors from image</span><kbd>Shift+C</kbd></button>
+    <button role="menuitem" data-ctool="contrastpair"><span class="pl-cm-check"></span><span class="pl-cm-ic">${ICONS.contrast}</span><span class="pl-cm-lbl">Contrast pair</span><kbd>2-pick</kbd></button>
   `;
 
   const toolbar = mk('div', 'pl-toolbar');
@@ -163,15 +181,15 @@
       <button data-act="color" aria-label="Pick colors">${ICONS.picker}${tt('Color', 'C')}</button>
       <button class="pl-more" data-act="color-menu" aria-label="Color tools">${ICONS.chev}${tt('Color tools')}</button>
     </div>
-    <button data-act="figma" aria-label="Copy to Figma">${ICONS.figma}${tt('Copy to Figma', 'F')}</button>
     <button data-act="responsive" aria-label="Responsive mode">${ICONS.responsive}${tt('Responsive', 'R')}</button>
+    <button data-act="outlines" aria-label="Element outlines">${ICONS.outline}${tt('Outlines', 'Shift+O')}</button>
     <button data-act="sidepanel" aria-label="Side panel">${ICONS.panel}${tt('Panel', 'O')}</button>
     <span class="pl-sep"></span>
+    <button data-act="help" aria-label="Keyboard shortcuts">${ICONS.help}${tt('Shortcuts', '?')}</button>
     <button data-act="pause" aria-label="Pause">${ICONS.pause}${tt('Pause', 'P')}</button>
     <button data-act="quit" aria-label="Quit">${ICONS.power}${tt('Quit', 'Esc')}</button>
     <button data-act="hide" aria-label="Hide dock">${ICONS.hide}${tt('Hide dock', 'H')}</button>
   `;
-  function setDockMenu() {}
 
   const lgPop = mk('div', 'pl-lg-pop');
   lgPop.innerHTML = `
@@ -213,26 +231,40 @@
     more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
   };
+  figmaBar.setAttribute('role', 'group');
+  figmaBar.setAttribute('aria-label', 'PixelLens capture dock');
   figmaBar.innerHTML = `
-    <button id="pl-fig-mini" title="Show captures"></button>
-    <span class="pl-fig-sep" id="pl-fig-mini-sep" style="display:none"></span>
-    <button id="pl-fig-size-btn" title="Choose capture viewport" aria-expanded="false">${FIG_IC.desktop}<span id="pl-fig-size-lbl">Desktop</span>${FIG_IC.down}</button>
-    <span class="pl-fig-sep"></span>
-    <button id="pl-fig-kiwi" title="Copy entire page directly to Figma (Ctrl+V)">${FIG_IC.page}<span>Entire page</span></button>
-    <button id="pl-fig-select" title="Click any element on the page to copy it to Figma">${FIG_IC.select}<span>Select element</span></button>
-    <span class="pl-fig-sep"></span>
-    <button class="pl-fig-icon" id="pl-fig-more-btn" title="More export options (Plugin, Bridge, JSON, SVG)" aria-expanded="false">${FIG_IC.more}</button>
-    <button class="pl-fig-icon" id="pl-fig-cancel" title="Close">${FIG_IC.close}</button>
-  `;
+    <div class="pl-fig-actions">
+      <div id="pl-dock-grip" role="button" tabindex="0" title="Drag dock · Double-click to reset" aria-label="Drag dock">${ICONS.grip}</div>
+      <button id="pl-fig-size-btn" title="Choose page capture viewport" aria-expanded="false" aria-controls="pl-fig-size-pop">${FIG_IC.desktop}<span id="pl-fig-size-lbl">Desktop</span>${FIG_IC.down}</button>
+      <button id="pl-fig-select" aria-label="Select element" aria-pressed="false">${FIG_IC.select}<span>Select element</span></button>
+      <button id="pl-fig-kiwi" aria-label="Copy page to Figma">${ICONS.figma}<span>Copy page to Figma</span></button>
+      <button id="pl-fig-more-btn" aria-label="More export options" title="More export options" aria-expanded="false" aria-controls="pl-fig-more-pop">${FIG_IC.more}</button>
+    </div>
+    <div class="pl-fig-footer">
+      <span id="pl-fig-status" role="status"></span>
+      <progress id="pl-fig-progress" aria-label="Capture progress" max="100" hidden></progress>
+      <button id="pl-vp-chip" type="button" title="Viewport presets" aria-expanded="false" aria-controls="pl-vp-pop">${window.innerWidth} × ${window.innerHeight}</button>
+      <button id="pl-fig-mini" aria-controls="pl-fig-tray" aria-expanded="false"></button>
+      <button id="pl-fig-tools" aria-expanded="false" aria-controls="pl-toolbar">Tools${FIG_IC.down}</button>
+    </div>`;
+  figmaBar.append(toolbar);
+  const figStatus = figmaBar.querySelector('#pl-fig-status');
+  const figProgress = figmaBar.querySelector('#pl-fig-progress');
+  const figTools = figmaBar.querySelector('#pl-fig-tools');
+  const figSelect = figmaBar.querySelector('#pl-fig-select');
+  const figCopy = figmaBar.querySelector('#pl-fig-kiwi');
+  const captureHint = `In Figma, paste with ${/mac/i.test(navigator.platform) ? '\u2318V' : 'Ctrl+V'}`;
   figSizePop.innerHTML = `
+    <button data-fsize="live">${FIG_IC.page}<span>Current viewport</span></button>
     <button data-fsize="desktop" class="pl-active">${FIG_IC.desktop}<span>Desktop</span><span class="pl-fig-dim">1920×1080</span></button>
     <button data-fsize="tablet">${FIG_IC.tablet}<span>Tablet</span><span class="pl-fig-dim">820×1180</span></button>
     <button data-fsize="mobile">${FIG_IC.mobile}<span>Mobile</span><span class="pl-fig-dim">390×844</span></button>
     <button data-fsize="custom">${FIG_IC.page}<span>Custom…</span><span class="pl-fig-dim" id="pl-fig-custom-dim">1920×1080</span></button>
     <div class="pl-fig-custom-row" id="pl-fig-custom-row">
-      <input id="pl-fig-w" type="number" value="1920" min="200" max="4000" title="Width">
+       <input id="pl-fig-w" type="number" value="1920" min="200" max="4000" aria-label="Width">
       <span style="color:#71717a">×</span>
-      <input id="pl-fig-h" type="number" value="1080" min="200" max="8000" title="Height">
+       <input id="pl-fig-h" type="number" value="1080" min="200" max="8000" aria-label="Height">
       <button id="pl-fig-custom-apply" style="margin-left:auto;background:#fff;color:#09090b;padding:5px 10px;border-radius:7px;font-weight:700">Set</button>
     </div>
   `;
@@ -269,6 +301,7 @@
     <div class="pl-sp-subtabs" id="pl-sp-subtabs" style="display:none">
       <button data-pv="overview" class="pl-active">Overview</button>
       <button data-pv="colors">Colors</button>
+      <button data-pv="contrast">Contrast</button>
       <button data-pv="fonts">Fonts</button>
       <button data-pv="media">Media</button>
       <button data-pv="anims">Anims</button>
@@ -285,55 +318,72 @@
   const paHover = mk('div', 'pl-pa-hover');
   const paSpot = mk('div', 'pl-pa-spot');
   const respStage = mk('div', 'pl-resp-stage');
+  const vpPop = mk('div', 'pl-vp-pop');
+  const measureStrip = mk('div', 'pl-measure-strip');
+  measureStrip.setAttribute('role', 'toolbar');
+  measureStrip.setAttribute('aria-label', 'Measure controls');
+  measureStrip.innerHTML = `
+    <div class="pl-ms-seg" role="group" aria-label="Units">
+      <button data-unit="px" class="pl-active">px</button>
+      <button data-unit="rem">rem</button>
+      <button data-unit="%">%</button>
+    </div>
+    <span class="pl-ms-sep"></span>
+    <button class="pl-ms-btn" data-mact="inspect" title="Pin box-model card">Inspect</button>
+    <button class="pl-ms-btn" data-mact="nbr" title="Show neighbour distances">Neighbours <kbd>N</kbd></button>
+    <span class="pl-ms-sep"></span>
+    <button class="pl-ms-btn" data-mact="vguide" title="Add vertical guide">V guide <kbd>V</kbd></button>
+    <button class="pl-ms-btn" data-mact="hguide" title="Add horizontal guide">H guide <kbd>⇧H</kbd></button>
+    <button class="pl-ms-btn pl-active" data-mact="snap" title="Snap guides & ruler to edges">Snap <kbd>S</kbd></button>
+    <button class="pl-ms-btn" data-mact="clear" id="pl-ms-clear" style="display:none" title="Remove all guides">Clear</button>
+  `;
+  const hintPill = mk('div', 'pl-hint-pill');
+  const guideLayer = mk('div', 'pl-guide-layer');
+  const dragRuler = mk('div', 'pl-drag-ruler');
+  const dragRulerLbl = mk('div', 'pl-drag-ruler-lbl');
+  dragRuler.appendChild(dragRulerLbl);
+  const contrastBar = mk('div', 'pl-contrast-bar');
+  const helpModal = mk('div', 'pl-help-modal');
+  const auditHlLayer = mk('div', 'pl-audit-hl-layer');
 
-  document.documentElement.append(bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, progressHud, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
+  document.documentElement.append(bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
   function syncProgressOffset() {
     const barHeight = figmaBar.style.display === 'flex' ? (figmaBar.offsetHeight || 50) : 0;
     const trayOpen = figmaTray.style.display === 'flex';
     const trayOffset = trayOpen ? ((figmaTray.offsetHeight || 72) + 10) : 0;
-    for (const el of [figmaTray, progressHud, schemaPrompt]) {
+    for (const el of [figmaTray, schemaPrompt]) {
       el.style.setProperty('--pl-figbar-height', `${barHeight}px`);
-      el.style.setProperty('--pl-figtray-offset', `${trayOffset}px`);
       el.style.setProperty('--pl-figtray-height', `${trayOffset}px`);
     }
+    positionMeasureStrip();
   }
-  if (typeof ResizeObserver === 'function') {
-    const figmaSizes = new ResizeObserver(syncProgressOffset);
+  const figmaSizes = typeof ResizeObserver === 'function' ? new ResizeObserver(syncProgressOffset) : null;
+  if (figmaSizes) {
     figmaSizes.observe(figmaBar);
     figmaSizes.observe(figmaTray);
   }
 
   function showProgressHud(pct, label) {
     clearTimeout(progHideTimer);
-    const p = Math.max(1, Math.min(100, Math.round(Number(pct) || 0)));
-    const circ = 2 * Math.PI * 8.5;
-    const dash = circ * (1 - p / 100);
-    progressHud.className = '';
-    progressHud.innerHTML = `
-      <svg class="pl-prog-ring" viewBox="0 0 22 22">
-        <circle cx="11" cy="11" r="8.5" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2.5"/>
-        <circle cx="11" cy="11" r="8.5" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round"
-          stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${dash.toFixed(2)}" transform="rotate(-90 11 11)"/>
-      </svg>
-      <span class="pl-prog-label">${U.escHtml(label || 'Copying…')}</span>
-      <span class="pl-prog-pct">${p}%</span>
-      <div class="pl-prog-track"><div class="pl-prog-fill" style="width:${p}%"></div></div>`;
-    syncProgressOffset();
-    progressHud.style.display = 'flex';
+    figStatus.dataset.state = 'busy';
+    if (figStatus.textContent !== label) figStatus.textContent = label || 'Copying...';
+    figProgress.value = pct;
+    figProgress.hidden = false;
   }
 
   function finishProgressHud(text, kind = 'done', ms = 3600) {
     clearTimeout(progHideTimer);
-    progressHud.className = kind === 'warn' ? 'pl-warn' : kind === 'err' ? 'pl-err' : 'pl-done';
-    const icon = kind === 'warn'
-      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 8v5M12 17h.01"/></svg>'
-      : kind === 'err'
-        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>'
-        : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-    progressHud.innerHTML = `<span class="pl-prog-check">${icon}</span><span class="pl-prog-label">${U.escHtml(text)}</span>`;
-    syncProgressOffset();
-    progressHud.style.display = 'flex';
-    progHideTimer = setTimeout(() => { progressHud.style.display = 'none'; }, ms);
+    figProgress.hidden = true;
+    figStatus.dataset.state = kind;
+    figStatus.textContent = text;
+    progHideTimer = setTimeout(resetCaptureStatus, ms);
+  }
+
+  function resetCaptureStatus() {
+    clearTimeout(progHideTimer);
+    figProgress.hidden = true;
+    delete figStatus.dataset.state;
+    figStatus.textContent = S.mode === 'figma' ? 'Click an element to copy it. Esc cancels.' : captureHint;
   }
 
   // ── Toast & Toolbar Sync ───────────────────────────────────────
@@ -354,10 +404,12 @@
         (a === 'color' && S.mode === 'imagepal') ||
         (a === 'figma' && S.mode === 'figma') ||
         (a === 'responsive' && S.respOpen) ||
+        (a === 'outlines' && S.outlineOn) ||
         (a === 'sidepanel' && S.panelOpen) ||
+        (a === 'help' && helpModal.style.display === 'flex') ||
         (a === 'pause' && S.paused);
       btn.classList.toggle('pl-active', on);
-      if (['inspect', 'measure', 'grid', 'figma', 'responsive', 'sidepanel', 'pause'].includes(a)) {
+      if (['inspect', 'measure', 'grid', 'figma', 'responsive', 'outlines', 'sidepanel', 'help', 'pause'].includes(a)) {
         btn.setAttribute('aria-pressed', String(on));
       }
       if (a === 'pause') {
@@ -372,13 +424,16 @@
       if (a === 'grid-opts') btn.setAttribute('aria-expanded', String(lgPop.style.display === 'block'));
       if (a === 'color-menu') btn.setAttribute('aria-expanded', String(colorMenu.style.display === 'flex'));
     });
-    toolbar.querySelectorAll('svg').forEach(svg => { svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false'); });
+    figmaBar.querySelectorAll('svg').forEach(svg => { svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false'); });
+    figSelect.setAttribute('aria-pressed', String(S.mode === 'figma'));
     panel.style.pointerEvents = S.paused ? 'auto' : 'none';
     colorMenu.querySelectorAll('button[data-ctool]').forEach(b => {
       const active = b.dataset.ctool === colorTool;
       b.classList.toggle('pl-active', active);
       b.setAttribute('aria-checked', String(active));
     });
+    syncMeasureStrip();
+    syncVpChip();
   }
 
   // ── Box Model & Floating Card ──────────────────────────────────
@@ -386,20 +441,26 @@
     if (!el || U.isOwnUi(el)) { bmOverlay.style.display = 'none'; return; }
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
-    const mt = parseFloat(cs.marginTop) || 0, mr = parseFloat(cs.marginRight) || 0, mb = parseFloat(cs.marginBottom) || 0, ml = parseFloat(cs.marginLeft) || 0;
-    const bt = parseFloat(cs.borderTopWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0, bb = parseFloat(cs.borderBottomWidth) || 0, bl = parseFloat(cs.borderLeftWidth) || 0;
-    const pt = parseFloat(cs.paddingTop) || 0, pr = parseFloat(cs.paddingRight) || 0, pb = parseFloat(cs.paddingBottom) || 0, pl = parseFloat(cs.paddingLeft) || 0;
+    const mt = Math.max(0, parseFloat(cs.marginTop) || 0), mr = Math.max(0, parseFloat(cs.marginRight) || 0), mb = Math.max(0, parseFloat(cs.marginBottom) || 0), ml = Math.max(0, parseFloat(cs.marginLeft) || 0);
+    const bt = Math.max(0, parseFloat(cs.borderTopWidth) || 0), br = Math.max(0, parseFloat(cs.borderRightWidth) || 0), bb = Math.max(0, parseFloat(cs.borderBottomWidth) || 0), bl = Math.max(0, parseFloat(cs.borderLeftWidth) || 0);
+    const pt = Math.max(0, parseFloat(cs.paddingTop) || 0), pr = Math.max(0, parseFloat(cs.paddingRight) || 0), pb = Math.max(0, parseFloat(cs.paddingBottom) || 0), pl = Math.max(0, parseFloat(cs.paddingLeft) || 0);
 
-    const place = (node, x, y, w, h) => {
+    const ring = (node, x, y, w, h, t, ri, b, l) => {
       node.style.left = `${x}px`;
       node.style.top = `${y}px`;
       node.style.width = `${Math.max(0, w)}px`;
       node.style.height = `${Math.max(0, h)}px`;
+      node.style.borderWidth = `${t}px ${ri}px ${b}px ${l}px`;
+      node.style.display = (t + ri + b + l) > 0 ? 'block' : 'none';
     };
-    place(bmMargin, r.left - ml, r.top - mt, r.width + ml + mr, r.height + mt + mb);
-    place(bmBorder, r.left, r.top, r.width, r.height);
-    place(bmPadding, r.left + bl, r.top + bt, r.width - bl - br, r.height - bt - bb);
-    place(bmContent, r.left + bl + pl, r.top + bt + pt, r.width - bl - br - pl - pr, r.height - bt - bb - pt - pb);
+    ring(bmMargin, r.left - ml, r.top - mt, r.width + ml + mr, r.height + mt + mb, mt, mr, mb, ml);
+    ring(bmBorder, r.left, r.top, r.width, r.height, bt, br, bb, bl);
+    ring(bmPadding, r.left + bl, r.top + bt, r.width - bl - br, r.height - bt - bb, pt, pr, pb, pl);
+    bmContent.style.left = `${r.left + bl + pl}px`;
+    bmContent.style.top = `${r.top + bt + pt}px`;
+    bmContent.style.width = `${Math.max(0, r.width - bl - br - pl - pr)}px`;
+    bmContent.style.height = `${Math.max(0, r.height - bt - bb - pt - pb)}px`;
+    bmContent.style.display = 'block';
 
     bmBadge.textContent = `${U.selectorOf(el)} · ${Math.round(r.width)} × ${Math.round(r.height)}`;
     bmBadge.style.left = `${U.clamp(r.left, 8, window.innerWidth - 220)}px`;
@@ -410,22 +471,84 @@
   function cardHtml(el, pinned = false) {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
-    const fg = U.formatColor(cs.color, S.colorFmt);
-    const bg = U.formatColor(cs.backgroundColor, S.colorFmt);
+    const fgColor = U.parseColor(cs.color);
+    const fg = U.formatColor(fgColor, S.colorFmt);
+    const rawBg = U.parseColor(cs.backgroundColor);
+    const bgInfo = U.effectiveBackdropInfo(el);
+    const effBgHex = bgInfo.color ? U.formatColor(bgInfo.color, S.colorFmt) : '';
+    let bgDisplay = 'transparent';
+    let bgCopy = '';
+    if (cs.backgroundImage && cs.backgroundImage !== 'none' && /gradient\(/i.test(cs.backgroundImage)) {
+      const m = cs.backgroundImage.match(/(rgba?\([^)]+\)|hsla?\([^)]+\)|oklch\([^)]+\)|oklab\([^)]+\)|lab\([^)]+\)|lch\([^)]+\)|color\([^)]+\)|#[0-9a-f]{3,8})/i);
+      const sw = m ? U.formatColor(m[1], 'hex') : '';
+      bgDisplay = `<span class="pl-swatch" style="background:${U.escAttr(cs.backgroundImage)}"></span>gradient${sw ? ` (${U.escHtml(sw)})` : ''}`;
+      bgCopy = cs.backgroundImage;
+    } else if (rawBg && rawBg.a >= 0.996) {
+      bgCopy = U.formatColor(rawBg, S.colorFmt);
+      bgDisplay = `<span class="pl-swatch" style="background:${U.escAttr(U.toHex(rawBg))}"></span>${U.escHtml(bgCopy)}`;
+    } else if (rawBg && bgInfo.color) {
+      const rawFmt = U.formatColor(rawBg, S.colorFmt);
+      bgCopy = rawFmt;
+      bgDisplay = `<span class="pl-swatch" style="background:${U.escAttr(U.toHex(bgInfo.color))}"></span>${U.escHtml(rawFmt)} <span style="color:#94a3b8">→ ${U.escHtml(effBgHex)}</span>`;
+    } else if (bgInfo.color) {
+      bgCopy = effBgHex;
+      bgDisplay = `<span class="pl-swatch" style="background:${U.escAttr(U.toHex(bgInfo.color))}"></span>${U.escHtml(effBgHex)} <span style="color:#64748b">(eff)</span>`;
+    } else if (cs.backgroundImage && cs.backgroundImage !== 'none') {
+      bgDisplay = 'image';
+    }
     const ctr = U.textContrast(el);
-    const font = (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim();
+    const fInfo = U.resolveFontStack(el);
+    const font = fInfo.family || (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim();
     const lh = cs.lineHeight === 'normal' ? 'auto' : cs.lineHeight;
     const rad = Math.round(parseFloat(cs.borderTopLeftRadius) || 0);
-    const bw = parseFloat(cs.borderTopWidth) || 0;
+    const bw = Math.round(parseFloat(cs.borderTopWidth) || 0);
+    const bc = bw > 0 ? U.parseColor(cs.borderTopColor) : null;
+    const bcFmt = bc ? U.formatColor(bc, S.colorFmt) : '';
     const vars = [];
-    for (let i = 0; i < cs.length && vars.length < 4; i++) {
+    for (let i = 0; i < cs.length && vars.length < 3; i++) {
       const p = cs[i];
-      if (p.startsWith('--')) {
+      if (p.startsWith('--') && !p.startsWith('--pl-')) {
         const v = cs.getPropertyValue(p).trim();
         if (v) vars.push(`${p}: ${v}`);
       }
     }
     const varText = vars.join(' · ');
+    const mt = Math.round(parseFloat(cs.marginTop) || 0), mr = Math.round(parseFloat(cs.marginRight) || 0);
+    const mb = Math.round(parseFloat(cs.marginBottom) || 0), ml = Math.round(parseFloat(cs.marginLeft) || 0);
+    const bt = Math.round(parseFloat(cs.borderTopWidth) || 0), br = Math.round(parseFloat(cs.borderRightWidth) || 0);
+    const bb = Math.round(parseFloat(cs.borderBottomWidth) || 0), bl = Math.round(parseFloat(cs.borderLeftWidth) || 0);
+    const pt = Math.round(parseFloat(cs.paddingTop) || 0), pr = Math.round(parseFloat(cs.paddingRight) || 0);
+    const pb = Math.round(parseFloat(cs.paddingBottom) || 0), pl = Math.round(parseFloat(cs.paddingLeft) || 0);
+    const zc = v => v === 0 ? ' z' : '';
+    let fontHeroHtml = '';
+    let pinBmHtml = '';
+    if (pinned) {
+      const fInfo = U.resolveFontStack(el);
+      const stackHtml = (fInfo.stack || []).map(it =>
+        `<span class="${it.state === 'used' ? 'pl-used' : (it.state === 'missing' ? 'pl-missing' : '')}">${U.escHtml(it.name)}</span>`
+      ).join(', ');
+      fontHeroHtml = `
+        <div class="pl-font-hero">
+          <div class="pl-aa-tile" style="font-family:${U.escAttr(cs.fontFamily)};font-weight:${U.escAttr(cs.fontWeight)};font-style:${U.escAttr(cs.fontStyle)}">Aa</div>
+          <div style="min-width:0;flex:1">
+            <div style="font:700 13px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#f8fafc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${U.escHtml(fInfo.family)}</div>
+            <div style="font:500 10.5px/1.3 ui-monospace,Consolas,monospace;color:#94a3b8;margin-top:2px">${U.escHtml(cs.fontSize)} · ${U.escHtml(cs.fontWeight)} · ${U.escHtml(lh)}</div>
+            <span class="pl-font-src">${U.escHtml(fInfo.source)}</span>
+          </div>
+        </div>
+        ${stackHtml ? `<div class="pl-font-stack">${stackHtml}</div>` : ''}`;
+      pinBmHtml = `
+        <div class="pl-pin-bm" title="Margin / Border / Padding / Content">
+          <span class="pl-pin-bm-v t${zc(mt)}">${mt}</span><span class="pl-pin-bm-v b${zc(mb)}">${mb}</span><span class="pl-pin-bm-v l${zc(ml)}">${ml}</span><span class="pl-pin-bm-v r${zc(mr)}">${mr}</span>
+          <div class="pl-pin-bm-b">
+            <span class="pl-pin-bm-v t${zc(bt)}">${bt}</span><span class="pl-pin-bm-v b${zc(bb)}">${bb}</span><span class="pl-pin-bm-v l${zc(bl)}">${bl}</span><span class="pl-pin-bm-v r${zc(br)}">${br}</span>
+            <div class="pl-pin-bm-p">
+              <span class="pl-pin-bm-v t${zc(pt)}">${pt}</span><span class="pl-pin-bm-v b${zc(pb)}">${pb}</span><span class="pl-pin-bm-v l${zc(pl)}">${pl}</span><span class="pl-pin-bm-v r${zc(pr)}">${pr}</span>
+              <div class="pl-pin-bm-c">${Math.round(r.width)} × ${Math.round(r.height)}</div>
+            </div>
+          </div>
+        </div>`;
+    }
     return `
       <div class="pl-card-head${pinned ? ' pl-pin-head' : ''}">
         <span class="pl-card-sel">${U.escHtml(U.selectorOf(el))}</span>
@@ -435,14 +558,16 @@
           ${pinned ? '<button class="pl-pin-close" title="Remove">×</button>' : ''}
         </span>
       </div>
+      ${fontHeroHtml}
+      ${pinBmHtml}
       <div class="pl-card-row"><span class="pl-card-k">Box Model</span><span class="pl-card-v">${Math.round(r.width)}×${Math.round(r.height)} · ${U.escHtml(cs.boxSizing)}</span></div>
-      <div class="pl-card-row"><span class="pl-card-k">Display</span><span class="pl-card-v">${U.escHtml(cs.display)} · ${rad}px r · ${bw}px b</span></div>
-      <div class="pl-card-row"><span class="pl-card-k">Margin</span><span class="pl-card-v">${Math.round(parseFloat(cs.marginTop))} ${Math.round(parseFloat(cs.marginRight))} ${Math.round(parseFloat(cs.marginBottom))} ${Math.round(parseFloat(cs.marginLeft))}</span></div>
-      <div class="pl-card-row"><span class="pl-card-k">Padding</span><span class="pl-card-v">${Math.round(parseFloat(cs.paddingTop))} ${Math.round(parseFloat(cs.paddingRight))} ${Math.round(parseFloat(cs.paddingBottom))} ${Math.round(parseFloat(cs.paddingLeft))}</span></div>
-      <div class="pl-card-row"><span class="pl-card-k">Font</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(`${font} ${cs.fontSize}/${cs.fontWeight}`)}">${U.escHtml(font)} ${cs.fontSize}/${cs.fontWeight}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Display</span><span class="pl-card-v">${U.escHtml(cs.display)} · ${rad}px r · ${bw}px b${bcFmt ? ` <span class="pl-swatch" style="background:${U.escAttr(U.toHex(bc))}"></span>` : ''}</span></div>
+      ${pinned ? '' : `<div class="pl-card-row"><span class="pl-card-k">Margin</span><span class="pl-card-v">${mt} ${mr} ${mb} ${ml}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Padding</span><span class="pl-card-v">${pt} ${pr} ${pb} ${pl}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Font</span><span class="pl-card-v" data-cp="${U.escAttr(`${font} ${cs.fontSize}/${cs.fontWeight}`)}">${U.escHtml(font)} ${cs.fontSize}/${cs.fontWeight}</span></div>`}
       <div class="pl-card-row"><span class="pl-card-k">Line / Align</span><span class="pl-card-v">${U.escHtml(lh)} / ${U.escHtml(cs.textAlign)}</span></div>
-      <div class="pl-card-row"><span class="pl-card-k">Color</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(fg)}">${fg ? `<span class="pl-swatch" style="background:${U.escAttr(fg)}"></span>${U.escHtml(fg)}` : 'transparent'}</span></div>
-      <div class="pl-card-row"><span class="pl-card-k">Bg</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(bg)}">${bg ? `<span class="pl-swatch" style="background:${U.escAttr(bg)}"></span>${U.escHtml(bg)}` : 'transparent'}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Color</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(fg)}">${fg ? `<span class="pl-swatch" style="background:${U.escAttr(fgColor ? U.toHex(fgColor) : fg)}"></span>${U.escHtml(fg)}` : 'transparent'}</span></div>
+      <div class="pl-card-row"><span class="pl-card-k">Bg</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(bgCopy)}">${bgDisplay}</span></div>
       ${ctr ? `<div class="pl-card-row"><span class="pl-card-k">Contrast</span><span class="pl-card-v ${ctr.cls}">${ctr.ratio.toFixed(2)}:1 (${ctr.label})</span></div>` : ''}
       ${varText ? `<div class="pl-card-row"><span class="pl-card-k">CSS vars</span><span class="pl-card-v${pinned ? ' pl-copyable' : ''}" data-cp="${U.escAttr(varText)}">${U.escHtml(varText)}</span></div>` : ''}
       ${pinned ? '<div class="pl-card-actions"><button data-card-figma="1">Copy for Figma</button></div>' : ''}
@@ -494,26 +619,42 @@
     cv.beginPath(); cv.moveTo(0, cy - 18); cv.lineTo(18, cy - 18); cv.stroke();
   }
 
-  function renderDistances(ref, hov) {
+  function rootFontPx() { return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; }
+
+  function renderDistances(ref, hov, isLocked = false) {
     distLines.innerHTML = '';
     if (!ref || !hov || ref === hov) { distOverlay.style.display = 'none'; return; }
     distOverlay.style.display = 'block';
     const a = ref.getBoundingClientRect();
     const b = hov.getBoundingClientRect();
+    const rootPx = rootFontPx();
     const setBox = (n, r) => { n.style.left = `${r.left}px`; n.style.top = `${r.top}px`; n.style.width = `${r.width}px`; n.style.height = `${r.height}px`; };
     setBox(distRef, a);
     setBox(distHov, b);
+    distRef.classList.toggle('pl-ref-locked', isLocked);
 
-    const addSeg = (x1, y1, x2, y2, val) => {
+    const addExt = (x1, y1, x2, y2) => {
+      const ex = mk('div', '', `pl-dist-ext ${Math.abs(y1 - y2) < 1 ? 'h' : 'v'}`);
+      if (Math.abs(y1 - y2) < 1) {
+        const w = Math.abs(x2 - x1); if (w < 2) return;
+        ex.style.cssText = `left:${Math.min(x1, x2)}px;top:${y1}px;width:${w}px;`;
+      } else {
+        const h = Math.abs(y2 - y1); if (h < 2) return;
+        ex.style.cssText = `left:${x1}px;top:${Math.min(y1, y2)}px;height:${h}px;`;
+      }
+      distLines.appendChild(ex);
+    };
+
+    const addSeg = (x1, y1, x2, y2, val, basePx = 0) => {
       if (val < 1) return;
       const line = mk('div', '', 'pl-dist-line');
       if (Math.abs(y1 - y2) < 1) {
-        line.style.cssText = `left:${Math.min(x1,x2)}px;top:${y1}px;width:${Math.abs(x2-x1)}px;height:1.5px;`;
+        line.style.cssText = `left:${Math.min(x1,x2)}px;top:${y1}px;width:${Math.abs(x2-x1)}px;height:1px;`;
       } else {
-        line.style.cssText = `left:${x1}px;top:${Math.min(y1,y2)}px;width:1.5px;height:${Math.abs(y2-y1)}px;`;
+        line.style.cssText = `left:${x1}px;top:${Math.min(y1,y2)}px;width:1px;height:${Math.abs(y2-y1)}px;`;
       }
       const lbl = mk('div', '', 'pl-dist-label');
-      lbl.textContent = `${Math.round(val)}px`;
+      lbl.textContent = U.formatUnit(val, S.unit, rootPx, basePx || (Math.abs(y1 - y2) < 1 ? window.innerWidth : window.innerHeight));
       lbl.style.left = `${(x1 + x2) / 2}px`;
       lbl.style.top = `${(y1 + y2) / 2}px`;
       distLines.append(line, lbl);
@@ -524,25 +665,518 @@
     if (disjointX) {
       const x1 = a.right <= b.left ? a.right : b.right;
       const x2 = a.right <= b.left ? b.left : a.left;
-      const midY = (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2;
-      addSeg(x1, isFinite(midY) ? midY : (a.top + a.bottom) / 2, x2, isFinite(midY) ? midY : (a.top + a.bottom) / 2, x2 - x1);
+      const midY = disjointY ? (a.top + a.height / 2) : ((Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2);
+      addSeg(x1, midY, x2, midY, x2 - x1, window.innerWidth);
+      if (disjointY) {
+        const nearB = a.bottom <= b.top ? b.top : b.bottom;
+        addExt(x2, midY, x2, nearB);
+      }
     }
     if (disjointY) {
       const y1 = a.bottom <= b.top ? a.bottom : b.bottom;
       const y2 = a.bottom <= b.top ? b.top : a.top;
-      const midX = (Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2;
-      addSeg(isFinite(midX) ? midX : (a.left + a.right) / 2, y1, isFinite(midX) ? midX : (a.left + a.right) / 2, y2, y2 - y1);
+      const midX = disjointX ? (a.left + a.width / 2) : ((Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2);
+      addSeg(midX, y1, midX, y2, y2 - y1, window.innerHeight);
+      if (disjointX) {
+        const nearB = a.right <= b.left ? b.left : b.right;
+        addExt(midX, y2, nearB, y2);
+      }
     }
     if (!disjointX && !disjointY) {
       const outer = (a.width * a.height >= b.width * b.height) ? a : b;
       const inner = outer === a ? b : a;
       const mx = inner.left + inner.width / 2;
       const my = inner.top + inner.height / 2;
-      addSeg(mx, outer.top, mx, inner.top, inner.top - outer.top);
-      addSeg(mx, inner.bottom, mx, outer.bottom, outer.bottom - inner.bottom);
-      addSeg(outer.left, my, inner.left, my, inner.left - outer.left);
-      addSeg(inner.right, my, outer.right, my, outer.right - inner.right);
+      addSeg(mx, outer.top, mx, inner.top, inner.top - outer.top, outer.height);
+      addSeg(mx, inner.bottom, mx, outer.bottom, outer.bottom - inner.bottom, outer.height);
+      addSeg(outer.left, my, inner.left, my, inner.left - outer.left, outer.width);
+      addSeg(inner.right, my, outer.right, my, outer.right - inner.right, outer.width);
     }
+  }
+
+  function renderNeighbourDistances(el) {
+    distLines.innerHTML = '';
+    if (!el || U.isOwnUi(el)) { distOverlay.style.display = 'none'; return; }
+    distOverlay.style.display = 'block';
+    const r = el.getBoundingClientRect();
+    const pr = (el.parentElement && el.parentElement !== document.documentElement) ? el.parentElement.getBoundingClientRect() : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    const setBox = (n, rc) => { n.style.left = `${rc.left}px`; n.style.top = `${rc.top}px`; n.style.width = `${rc.width}px`; n.style.height = `${rc.height}px`; };
+    setBox(distRef, r);
+    setBox(distHov, pr);
+    const rootPx = rootFontPx();
+    const addSeg = (x1, y1, x2, y2, val, basePx) => {
+      if (val < 1) return;
+      const line = mk('div', '', 'pl-dist-line');
+      if (Math.abs(y1 - y2) < 1) line.style.cssText = `left:${Math.min(x1,x2)}px;top:${y1}px;width:${Math.abs(x2-x1)}px;height:1.5px;`;
+      else line.style.cssText = `left:${x1}px;top:${Math.min(y1,y2)}px;width:1.5px;height:${Math.abs(y2-y1)}px;`;
+      const lbl = mk('div', '', 'pl-dist-label');
+      lbl.textContent = U.formatUnit(val, S.unit, rootPx, basePx);
+      lbl.style.left = `${(x1 + x2) / 2}px`; lbl.style.top = `${(y1 + y2) / 2}px`;
+      distLines.append(line, lbl);
+    };
+    let best = { t: pr.top, b: pr.bottom, l: pr.left, r: pr.right };
+    const sibs = el.parentElement ? [...el.parentElement.children] : [];
+    for (const sib of sibs) {
+      if (sib === el || U.isOwnUi(sib)) continue;
+      const sr = sib.getBoundingClientRect();
+      if (sr.width < 1 || sr.height < 1) continue;
+      const ox = sr.left < r.right && sr.right > r.left;
+      const oy = sr.top < r.bottom && sr.bottom > r.top;
+      if (ox && sr.bottom <= r.top && sr.bottom > best.t) best.t = sr.bottom;
+      if (ox && sr.top >= r.bottom && sr.top < best.b) best.b = sr.top;
+      if (oy && sr.right <= r.left && sr.right > best.l) best.l = sr.right;
+      if (oy && sr.left >= r.right && sr.left < best.r) best.r = sr.left;
+    }
+    const mx = r.left + r.width / 2, my = r.top + r.height / 2;
+    addSeg(mx, best.t, mx, r.top, r.top - best.t, pr.height);
+    addSeg(mx, r.bottom, mx, best.b, best.b - r.bottom, pr.height);
+    addSeg(best.l, my, r.left, my, r.left - best.l, pr.width);
+    addSeg(r.right, my, best.r, my, best.r - r.right, pr.width);
+  }
+
+  // ── Clean-Room QA Controls: Drag Dock, Viewport Chip, Sub-Strip, Guides, Ruler, Outlines, Contrast Pair, Help ──
+  let hintTimer = null;
+  function showHint(html, ms = 3600) {
+    hintPill.innerHTML = html;
+    const topDock = figmaBar.classList.contains('pl-top-dock');
+    const barR = figmaBar.getBoundingClientRect();
+    const stripH = measureStrip.style.display === 'flex' ? (measureStrip.offsetHeight + 8) : 0;
+    hintPill.style.top = topDock ? `${Math.round(barR.bottom + stripH + 8)}px` : 'auto';
+    hintPill.style.bottom = topDock ? 'auto' : `${Math.round(window.innerHeight - barR.top + stripH + 8)}px`;
+    hintPill.style.display = 'inline-flex';
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => { hintPill.style.display = 'none'; }, ms);
+  }
+
+  function applyDockPos(pos) {
+    if (!pos) {
+      figmaBar.style.left = '';
+      figmaBar.style.top = '';
+      figmaBar.style.bottom = '';
+      figmaBar.style.transform = '';
+      figmaBar.classList.remove('pl-top-dock');
+      positionMeasureStrip();
+      return;
+    }
+    const w = figmaBar.offsetWidth || 472;
+    const h = figmaBar.offsetHeight || 96;
+    const x = U.clamp(Math.round(pos.x), 8, Math.max(8, window.innerWidth - w - 8));
+    const y = U.clamp(Math.round(pos.y), 8, Math.max(8, window.innerHeight - h - 8));
+    figmaBar.style.left = `${x}px`;
+    figmaBar.style.top = `${y}px`;
+    figmaBar.style.bottom = 'auto';
+    figmaBar.style.transform = 'none';
+    figmaBar.classList.toggle('pl-top-dock', y < window.innerHeight * 0.35);
+    positionMeasureStrip();
+  }
+
+  function positionPopToDock(popEl, leftPx, widthHint = 220) {
+    const barR = figmaBar.getBoundingClientRect();
+    const topDock = figmaBar.classList.contains('pl-top-dock');
+    popEl.style.left = `${U.clamp(Math.round(leftPx), 10, Math.max(10, window.innerWidth - widthHint - 10))}px`;
+    if (topDock) {
+      popEl.style.top = `${Math.round(barR.bottom + 8)}px`;
+      popEl.style.bottom = 'auto';
+    } else {
+      popEl.style.bottom = `${Math.round(window.innerHeight - barR.top + 8)}px`;
+      popEl.style.top = 'auto';
+    }
+  }
+
+  function positionMeasureStrip() {
+    if (measureStrip.style.display !== 'flex') return;
+    const barR = figmaBar.getBoundingClientRect();
+    const topDock = figmaBar.classList.contains('pl-top-dock');
+    const centerX = barR.left + barR.width / 2;
+    const sw = measureStrip.offsetWidth || 460;
+    measureStrip.style.left = `${U.clamp(Math.round(centerX), Math.round(sw / 2) + 8, Math.max(Math.round(sw / 2) + 8, window.innerWidth - Math.round(sw / 2) - 8))}px`;
+    if (topDock) {
+      measureStrip.style.top = `${Math.round(barR.bottom + 8)}px`;
+      measureStrip.style.bottom = 'auto';
+    } else {
+      measureStrip.style.bottom = `${Math.round(window.innerHeight - barR.top + 8)}px`;
+      measureStrip.style.top = 'auto';
+    }
+  }
+
+  function syncMeasureStrip() {
+    const show = S.active && S.mode === 'measure' && figmaBar.style.display === 'flex';
+    measureStrip.style.display = show ? 'flex' : 'none';
+    if (!show) return;
+    measureStrip.querySelectorAll('[data-unit]').forEach(b => b.classList.toggle('pl-active', b.dataset.unit === S.unit));
+    measureStrip.querySelector('[data-mact="nbr"]')?.classList.toggle('pl-active', S.nbrLock);
+    measureStrip.querySelector('[data-mact="snap"]')?.classList.toggle('pl-active', S.snapOn);
+    const clr = measureStrip.querySelector('#pl-ms-clear');
+    if (clr) { clr.style.display = S.guides.length ? 'inline-flex' : 'none'; clr.textContent = `Clear (${S.guides.length})`; }
+    positionMeasureStrip();
+  }
+
+  function cycleUnit() {
+    const order = ['px', 'rem', '%'];
+    S.unit = order[(order.indexOf(S.unit) + 1) % order.length];
+    try { chrome.storage.local.set({ pl_unit: S.unit }); } catch (_) {}
+    syncMeasureStrip();
+    renderGuides();
+    if (S.mode === 'measure' && S.nbrLock && (S.refEl || S.curEl)) renderNeighbourDistances(S.refEl || S.curEl);
+    else if (S.mode === 'measure' && S.refEl && S.curEl) renderDistances(S.refEl, S.curEl);
+    showToast(`Units: ${S.unit}`);
+  }
+
+  const VP_PRESET_GROUPS = [
+    ['Phone', [['iPhone 15', 390, 844], ['iPhone SE', 375, 667], ['Pixel 9', 412, 915]]],
+    ['Tablet', [['iPad mini', 768, 1024], ['iPad Air', 820, 1180], ['iPad Pro 13"', 1024, 1366]]],
+    ['Desktop', [['Full HD (Default)', 1920, 1080], ['Laptop 1440', 1440, 900], ['Laptop 1366', 1366, 768]]],
+    ['Tailwind Breakpoints', [['sm', 640, 800], ['md', 768, 1024], ['lg', 1024, 768], ['xl', 1280, 800], ['2xl', 1536, 864]]]
+  ];
+
+  function syncVpChip() {
+    const chip = figmaBar.querySelector('#pl-vp-chip');
+    if (chip) chip.textContent = `${window.innerWidth} × ${window.innerHeight}`;
+  }
+
+  function openVpPop(anchor) {
+    const show = vpPop.style.display !== 'flex';
+    closeFigPopovers();
+    colorMenu.style.display = 'none';
+    lgPop.style.display = 'none';
+    if (!show) { vpPop.style.display = 'none'; anchor.setAttribute('aria-expanded', 'false'); return; }
+    vpPop.innerHTML = VP_PRESET_GROUPS.map(([grp, items]) =>
+      `<div class="pl-vp-grp">${grp}</div>` +
+      items.map(([name, w, h]) => `<button type="button" data-vp="${w}x${h}"><span>${U.escHtml(name)}</span><span class="pl-vp-d">${w}×${h}</span></button>`).join('')
+    ).join('');
+    vpPop.querySelectorAll('[data-vp]').forEach(b => b.addEventListener('click', e => {
+      e.stopPropagation();
+      const [w, h] = b.dataset.vp.split('x').map(Number);
+      vpPop.style.display = 'none';
+      anchor.setAttribute('aria-expanded', 'false');
+      if (S.respDevices) {
+        if (!S.respDevices.some(d => d.width === w && d.height === h)) S.respDevices.push({ name: `${w}×${h}`, width: w, height: h });
+      }
+      openResponsive();
+      showToast(`Opened Responsive Mode with ${w}×${h}`);
+    }));
+    const r = anchor.getBoundingClientRect();
+    positionPopToDock(vpPop, r.left - 40, 246);
+    vpPop.style.display = 'flex';
+    anchor.setAttribute('aria-expanded', 'true');
+  }
+
+  // Dock grip drag + double-click reset
+  const dockGrip = figmaBar.querySelector('#pl-dock-grip');
+  dockGrip?.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    closeFigPopovers(); vpPop.style.display = 'none'; colorMenu.style.display = 'none'; lgPop.style.display = 'none';
+    const br = figmaBar.getBoundingClientRect();
+    const ox = e.clientX - br.left;
+    const oy = e.clientY - br.top;
+    const move = ev => {
+      S.dockPos = { x: ev.clientX - ox, y: ev.clientY - oy };
+      applyDockPos(S.dockPos);
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      if (S.dockPos) { try { chrome.storage.local.set({ pl_dock_pos: S.dockPos }); } catch (_) {} }
+      syncProgressOffset();
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+  dockGrip?.addEventListener('dblclick', e => {
+    e.stopPropagation();
+    S.dockPos = null;
+    try { chrome.storage.local.remove('pl_dock_pos'); } catch (_) {}
+    applyDockPos(null);
+    syncProgressOffset();
+    showToast('Dock reset to bottom-center');
+  });
+  figmaBar.querySelector('#pl-vp-chip')?.addEventListener('click', e => {
+    e.stopPropagation();
+    openVpPop(e.currentTarget);
+  });
+
+  // Measure sub-strip actions
+  measureStrip.addEventListener('click', e => {
+    e.stopPropagation();
+    const ub = e.target.closest('[data-unit]');
+    if (ub) {
+      S.unit = ub.dataset.unit;
+      try { chrome.storage.local.set({ pl_unit: S.unit }); } catch (_) {}
+      syncMeasureStrip(); renderGuides();
+      if (S.nbrLock && (S.refEl || S.curEl)) renderNeighbourDistances(S.refEl || S.curEl);
+      else if (S.refEl && S.curEl) renderDistances(S.refEl, S.curEl);
+      return;
+    }
+    const mb = e.target.closest('[data-mact]');
+    if (!mb) return;
+    const a = mb.dataset.mact;
+    if (a === 'inspect') {
+      const target = S.refEl || S.curEl;
+      if (!target) { showToast('Hover or click an element first'); return; }
+      const prev = S.curEl; S.curEl = target; pinCurrent(); S.curEl = prev;
+    } else if (a === 'nbr') {
+      S.nbrLock = !S.nbrLock;
+      if (S.nbrLock && (S.refEl || S.curEl)) renderNeighbourDistances(S.refEl || S.curEl);
+      else distOverlay.style.display = 'none';
+      syncMeasureStrip();
+    } else if (a === 'vguide') addGuide('v', Math.round(window.innerWidth / 2));
+    else if (a === 'hguide') addGuide('h', Math.round(window.innerHeight / 2));
+    else if (a === 'snap') { S.snapOn = !S.snapOn; syncMeasureStrip(); showToast(S.snapOn ? 'Edge snap on' : 'Edge snap off'); }
+    else if (a === 'clear') { clearGuides(); }
+  });
+
+  // Element Outlines (Shift+O)
+  function setOutlines(on) {
+    S.outlineOn = Boolean(on);
+    let st = document.getElementById('pl-outline-style');
+    if (S.outlineOn) {
+      if (!st) { st = document.createElement('style'); st.id = 'pl-outline-style'; document.head.appendChild(st); }
+      st.textContent = `
+        body *:not(#pl-figma-bar,#pl-figma-bar *,#pl-sidepanel,#pl-sidepanel *,#pl-measure-strip,#pl-measure-strip *,#pl-guide-layer,#pl-guide-layer *,#pl-panel,#pl-panel *,.pl-pinned-card,.pl-pinned-card *,#pl-help-modal,#pl-help-modal *,#pl-vp-pop,#pl-vp-pop *,#pl-contrast-bar,#pl-contrast-bar *) { outline: 1px solid rgba(59,130,246,0.34) !important; outline-offset: -1px !important; }
+        body :is(h1,h2,h3,h4,h5,h6,p,span,a,li,label,small,strong,em):not(#pl-figma-bar *,#pl-sidepanel *,.pl-pinned-card *) { outline-color: rgba(236,72,153,0.52) !important; }
+        body :is(img,svg,video,picture,canvas,iframe):not(#pl-figma-bar *,#pl-sidepanel *,.pl-pinned-card *) { outline-color: rgba(16,185,129,0.68) !important; }
+        body :is(button,input,select,textarea,form):not(#pl-figma-bar *,#pl-sidepanel *,.pl-pinned-card *) { outline: 1.5px solid rgba(245,158,11,0.88) !important; outline-offset: 1px !important; }
+      `;
+    } else if (st) st.remove();
+    syncToolbar();
+  }
+
+  // Draggable Guides & Edge Snap
+  let nextGuideId = 1;
+  function collectSnapEdges(axis) {
+    const edges = axis === 'v' ? [0, Math.round(window.innerWidth / 2), window.innerWidth] : [0, Math.round(window.innerHeight / 2), window.innerHeight];
+    if (!S.snapOn) return edges;
+    const els = document.body.querySelectorAll('header,nav,main,section,article,aside,footer,h1,h2,h3,button,img,div,a');
+    let count = 0;
+    for (const el of els) {
+      if (count > 220 || U.isOwnUi(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12 || r.bottom < 0 || r.top > window.innerHeight) continue;
+      count++;
+      if (axis === 'v') edges.push(Math.round(r.left), Math.round(r.right));
+      else edges.push(Math.round(r.top), Math.round(r.bottom));
+    }
+    return edges;
+  }
+
+  function snapValue(val, edges, threshold = 6) {
+    if (!S.snapOn) return val;
+    let best = val, bestD = threshold + 0.01;
+    for (const e of edges) {
+      const d = Math.abs(e - val);
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    return best;
+  }
+
+  function addGuide(axis, pos) {
+    const g = { id: nextGuideId++, axis, pos: Math.round(pos) };
+    S.guides.push(g);
+    S.focusedGuide = g.id;
+    renderGuides();
+    syncMeasureStrip();
+    showHint(`<kbd>Arrow</kbd> nudge 1px · <kbd>Shift</kbd> 10px · <kbd>Del</kbd> remove`, 2800);
+  }
+
+  function clearGuides() {
+    S.guides = [];
+    S.focusedGuide = null;
+    renderGuides();
+    syncMeasureStrip();
+  }
+
+  function renderGuides() {
+    guideLayer.innerHTML = '';
+    if (!S.active || !S.guides.length) return;
+    const rootPx = rootFontPx();
+    for (const g of S.guides) {
+      const el = mk('div', '', `pl-guide ${g.axis}${S.focusedGuide === g.id ? ' pl-focus' : ''}`);
+      el.dataset.gid = String(g.id);
+      if (g.axis === 'v') el.style.left = `${g.pos}px`;
+      else el.style.top = `${g.pos}px`;
+      const lbl = mk('div', '', 'pl-guide-lbl');
+      lbl.textContent = U.formatUnit(g.pos, S.unit, rootPx, g.axis === 'v' ? window.innerWidth : window.innerHeight);
+      el.appendChild(lbl);
+      el.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        S.focusedGuide = g.id;
+        const edges = collectSnapEdges(g.axis);
+        const move = ev => {
+          const raw = g.axis === 'v' ? ev.clientX : ev.clientY;
+          const max = g.axis === 'v' ? window.innerWidth : window.innerHeight;
+          g.pos = U.clamp(snapValue(raw, edges), 0, max);
+          renderGuides();
+        };
+        const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+        window.addEventListener('mousemove', move);
+        window.addEventListener('mouseup', up);
+        renderGuides();
+      });
+      guideLayer.appendChild(el);
+    }
+    // Live gap lines between adjacent same-axis guides
+    for (const axis of ['v', 'h']) {
+      const sorted = S.guides.filter(g => g.axis === axis).sort((a, b) => a.pos - b.pos);
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const p1 = sorted[i].pos, p2 = sorted[i + 1].pos, gap = p2 - p1;
+        if (gap < 8) continue;
+        const gl = mk('div', '', 'pl-guide-gap-line');
+        const lb = mk('div', '', 'pl-guide-gap-lbl');
+        const mid = (p1 + p2) / 2;
+        if (axis === 'v') {
+          const y = Math.round(window.innerHeight * 0.42);
+          gl.style.cssText = `left:${p1}px;top:${y}px;width:${gap}px;height:1px;`;
+          lb.style.cssText = `left:${mid}px;top:${y}px;`;
+        } else {
+          const x = Math.round(window.innerWidth * 0.42);
+          gl.style.cssText = `left:${x}px;top:${p1}px;width:1px;height:${gap}px;`;
+          lb.style.cssText = `left:${x}px;top:${mid}px;`;
+        }
+        lb.textContent = U.formatUnit(gap, S.unit, rootPx, axis === 'v' ? window.innerWidth : window.innerHeight);
+        guideLayer.append(gl, lb);
+      }
+    }
+  }
+
+  // Drag-to-draw snapping ruler box
+  let rulerDrag = null;
+  function startDragRuler(e) {
+    if (e.button !== 0 || S.mode !== 'measure' || S.paused || U.isOwnUi(e.target) || S.respOpen) return;
+    const xEdges = collectSnapEdges('v'), yEdges = collectSnapEdges('h');
+    const sx = snapValue(e.clientX, xEdges), sy = snapValue(e.clientY, yEdges);
+    rulerDrag = { sx, sy, moved: false };
+    const move = ev => {
+      if (!rulerDrag) return;
+      const dx = Math.abs(ev.clientX - sx), dy = Math.abs(ev.clientY - sy);
+      if (dx < 10 && dy < 10 && !rulerDrag.moved) return;
+      rulerDrag.moved = true;
+      const ex = snapValue(ev.clientX, xEdges), ey = snapValue(ev.clientY, yEdges);
+      const l = Math.min(sx, ex), t = Math.min(sy, ey), w = Math.abs(ex - sx), h = Math.abs(ey - sy);
+      dragRuler.style.display = 'block';
+      dragRuler.style.left = `${l}px`; dragRuler.style.top = `${t}px`;
+      dragRuler.style.width = `${w}px`; dragRuler.style.height = `${h}px`;
+      const rp = rootFontPx();
+      dragRulerLbl.textContent = `${U.formatUnit(w, S.unit, rp, window.innerWidth)} × ${U.formatUnit(h, S.unit, rp, window.innerHeight)}`;
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      if (rulerDrag && rulerDrag.moved) {
+        dragRuler._justDragged = true;
+        setTimeout(() => { dragRuler._justDragged = false; }, 120);
+      }
+      rulerDrag = null;
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  }
+
+  // 2-Color Contrast Pair Picker
+  function renderContrastBar(c1, c2, stepMsg) {
+    contrastBar.style.display = 'flex';
+    const ratio = c1 && c2 ? U.contrastRatio(c1, c2) : null;
+    const badge = ratio ? U.wcagBadge(ratio) : null;
+    const h1 = c1 ? U.toHex(c1) : null, h2 = c2 ? U.toHex(c2) : null;
+    contrastBar.innerHTML = `
+      <span class="pl-cb-sw" style="background:${h1 || 'transparent'}"></span>
+      <span style="font:600 11px ui-monospace,monospace">${h1 || '—'}</span>
+      <span style="color:#64748b">vs</span>
+      <span class="pl-cb-sw" style="background:${h2 || 'transparent'}"></span>
+      <span style="font:600 11px ui-monospace,monospace">${h2 || '—'}</span>
+      ${ratio ? `<strong style="color:#f8fafc">${ratio.toFixed(2)}:1</strong><span class="${badge.cls}" style="font-size:11px">${badge.label}</span>` : `<span style="color:#94a3b8;font-size:11px">${U.escHtml(stepMsg || 'Pick colors')}</span>`}
+      <button type="button" id="pl-cb-repick">Pick</button>
+      ${ratio ? `<button type="button" id="pl-cb-copy">Copy</button>` : ''}
+      <button type="button" id="pl-cb-close">✕</button>
+    `;
+    contrastBar.querySelector('#pl-cb-close')?.addEventListener('click', () => { contrastBar.style.display = 'none'; S.contrastPick = null; });
+    contrastBar.querySelector('#pl-cb-repick')?.addEventListener('click', openContrastPair);
+    contrastBar.querySelector('#pl-cb-copy')?.addEventListener('click', () => {
+      const txt = `${h1} on ${h2}: ${ratio.toFixed(2)}:1 (${badge.label})`;
+      U.copyText(txt); showToast(`Copied ${txt}`);
+    });
+  }
+
+  async function openContrastPair() {
+    S.contrastPick = { step: 1, c1: null, c2: null };
+    if (window.EyeDropper) {
+      try {
+        renderContrastBar(null, null, 'Pick foreground color…');
+        const r1 = await new EyeDropper().open();
+        const c1 = U.parseColor(r1.sRGBHex);
+        renderContrastBar(c1, null, 'Now pick background color…');
+        const r2 = await new EyeDropper().open();
+        const c2 = U.parseColor(r2.sRGBHex);
+        S.contrastPick = null;
+        renderContrastBar(c1, c2);
+        return;
+      } catch (_) {
+        S.contrastPick = null;
+        contrastBar.style.display = 'none';
+        return;
+      }
+    }
+    renderContrastBar(null, null, 'Click element 1 (foreground)…');
+  }
+
+  // Shortcuts Help Modal (?)
+  function openHelpModal(force) {
+    const show = typeof force === 'boolean' ? force : helpModal.style.display !== 'flex';
+    if (!show) { helpModal.style.display = 'none'; syncToolbar(); return; }
+    const sec = (title, rows) => `<div class="pl-help-sec">${title}</div>${rows.map(([k, l]) => `<div class="pl-help-row"><span>${l}</span><kbd>${k}</kbd></div>`).join('')}`;
+    helpModal.innerHTML = `<div class="pl-help-card">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <strong style="font-size:15px">PixelLens Shortcuts</strong>
+        <button class="pl-btn" id="pl-help-close" type="button">✕</button>
+      </div>
+      <div class="pl-help-grid">
+        <div>
+          ${sec('Core Tools', [['1', 'Inspector mode'], ['M', 'Measure mode + ruler'], ['G / ⇧G', 'Toggle grid / Grid settings'], ['C / ⇧C', 'Eyedropper / Image palette'], ['F / ⇧F', 'Select element / Copy page'], ['R', 'Responsive mode'], ['O', 'Side panel (DESIGN.md)'], ['⇧O', 'Color-coded element outlines']])}
+          ${sec('Dock & Session', [['H', 'Hide / show dock'], ['P', 'Pause / resume'], ['?', 'Toggle shortcuts modal'], ['Esc', 'Close top layer / quit']])}
+        </div>
+        <div>
+          ${sec('Measure & Guides', [['U', 'Cycle units (px / rem / %)'], ['N', 'Toggle Neighbours spacing'], ['Alt (hold)', 'Parent spacing in Measure'], ['V', 'Add vertical guide'], ['⇧H', 'Add horizontal guide'], ['S', 'Toggle guide & ruler snap'], ['Arrows / ⇧', 'Nudge focused guide 1 / 10px'], ['Del / Bksp', 'Delete focused guide']])}
+          ${sec('Inspect', [['Space', 'Pin card (Aa + box model)'], ['↑ / ↓', 'Parent / child element']])}
+        </div>
+      </div>
+    </div>`;
+    helpModal.style.display = 'flex';
+    helpModal.querySelector('#pl-help-close')?.addEventListener('click', () => openHelpModal(false));
+    syncToolbar();
+  }
+  helpModal.addEventListener('click', e => { if (e.target === helpModal) openHelpModal(false); });
+
+  // Off-grid Audit Scanner & Live Highlights
+  function clearAuditHighlights() {
+    auditHlLayer.innerHTML = '';
+    S.auditHlVal = null;
+  }
+
+  function scanOffGrid(step = 4) {
+    const props = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'rowGap', 'columnGap', 'borderTopLeftRadius'];
+    const map = new Map();
+    const els = document.body.querySelectorAll('*');
+    let scanned = 0;
+    for (const el of els) {
+      if (scanned >= 1500 || U.isOwnUi(el)) continue;
+      if (el.matches('script,style,template,noscript,svg,path,meta,link')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) continue;
+      scanned++;
+      const cs = getComputedStyle(el);
+      for (const p of props) {
+        const raw = parseFloat(cs[p]);
+        if (!Number.isFinite(raw) || raw <= 1) continue;
+        const v = Math.round(raw);
+        if (!U.isOffGrid(v, step)) continue;
+        const rec = map.get(v) || { val: v, count: 0, els: [] };
+        rec.count++;
+        if (rec.els.length < 40 && !rec.els.includes(el)) rec.els.push(el);
+        map.set(v, rec);
+      }
+    }
+    return [...map.values()].sort((a, b) => b.count - a.count).slice(0, 10);
   }
 
   // ── Layout Grid ────────────────────────────────────────────────
@@ -887,18 +1521,27 @@
   }
 
   function closeFigPopovers() {
+    const open = figSizePop.style.display === 'flex' ? figSizePop : figMorePop;
+    const trigger = open === figSizePop ? '#pl-fig-size-btn' : '#pl-fig-more-btn';
+    if (open.contains(document.activeElement)) figmaBar.querySelector(trigger).focus();
     figSizePop.style.display = 'none';
     figMorePop.style.display = 'none';
+    vpPop.style.display = 'none';
     figmaBar.querySelector('#pl-fig-size-btn')?.setAttribute('aria-expanded', 'false');
     figmaBar.querySelector('#pl-fig-more-btn')?.setAttribute('aria-expanded', 'false');
+    figmaBar.querySelector('#pl-vp-chip')?.setAttribute('aria-expanded', 'false');
   }
 
   function syncFigSizeBtn() {
-    const labelMap = { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Mobile', custom: `${figmaCustomW}×${figmaCustomH}` };
-    const iconKey = figmaSizeKind === 'custom' ? 'page' : figmaSizeKind;
+    const labelMap = { live: 'Current', desktop: 'Desktop', tablet: 'Tablet', mobile: 'Mobile', custom: `${figmaCustomW}×${figmaCustomH}` };
+    const iconKey = ['live', 'custom'].includes(figmaSizeKind) ? 'page' : figmaSizeKind;
     const btn = figmaBar.querySelector('#pl-fig-size-btn');
     if (btn) btn.innerHTML = `${FIG_IC[iconKey]}<span id="pl-fig-size-lbl">${U.escHtml(labelMap[figmaSizeKind] || 'Desktop')}</span>${FIG_IC.down}`;
-    figSizePop.querySelectorAll('button[data-fsize]').forEach(b => b.classList.toggle('pl-active', b.dataset.fsize === figmaSizeKind));
+    figSizePop.querySelectorAll('button[data-fsize]').forEach(b => {
+      const active = b.dataset.fsize === figmaSizeKind;
+      b.classList.toggle('pl-active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
     const cd = figSizePop.querySelector('#pl-fig-custom-dim');
     if (cd) cd.textContent = `${figmaCustomW}×${figmaCustomH}`;
     const crow = figSizePop.querySelector('#pl-fig-custom-row');
@@ -912,10 +1555,10 @@
     if (show) {
       syncFigSizeBtn();
       const r = e.currentTarget.getBoundingClientRect();
-      figSizePop.style.left = `${U.clamp(r.left, 12, window.innerWidth - 232)}px`;
-      figSizePop.style.bottom = `${Math.round(window.innerHeight - r.top + 8)}px`;
+      positionPopToDock(figSizePop, r.left, 224);
       figSizePop.style.display = 'flex';
       e.currentTarget.setAttribute('aria-expanded', 'true');
+      figSizePop.querySelector('.pl-active')?.focus();
     }
   });
 
@@ -923,7 +1566,8 @@
     e.stopPropagation();
     figmaSizeKind = b.dataset.fsize;
     syncFigSizeBtn();
-    if (figmaSizeKind !== 'custom') closeFigPopovers();
+    if (figmaSizeKind === 'custom') figSizePop.querySelector('#pl-fig-w').focus();
+    else { closeFigPopovers(); figmaBar.querySelector('#pl-fig-size-btn').focus(); }
   }));
   figSizePop.querySelector('#pl-fig-custom-apply').addEventListener('click', e => {
     e.stopPropagation();
@@ -932,6 +1576,7 @@
     figmaSizeKind = 'custom';
     syncFigSizeBtn();
     closeFigPopovers();
+    figmaBar.querySelector('#pl-fig-size-btn').focus();
   });
 
   figmaBar.querySelector('#pl-fig-more-btn').addEventListener('click', e => {
@@ -940,28 +1585,24 @@
     closeFigPopovers();
     if (show) {
       const r = e.currentTarget.getBoundingClientRect();
-      figMorePop.style.left = `${U.clamp(r.right - 224, 12, window.innerWidth - 236)}px`;
-      figMorePop.style.bottom = `${Math.round(window.innerHeight - r.top + 8)}px`;
+      positionPopToDock(figMorePop, r.right - 224, 228);
       figMorePop.style.display = 'flex';
       e.currentTarget.setAttribute('aria-expanded', 'true');
+      figMorePop.querySelector('button')?.focus();
     }
   });
 
-  function setFigmaScope(scope) {
-    figmaScope = scope;
+  function setElementCapture(on) {
     closeFigPopovers();
-    if (scope === 'element') {
-      figmaBar.style.display = 'none';
-      figmaTray.style.display = 'none';
-      syncProgressOffset();
-      S.mode = 'figma';
-      syncToolbar();
-      showToast('Click any element to copy to Figma');
-    } else {
-      figmaBar.style.display = 'flex';
-      S.mode = 'figma';
-      syncToolbar();
+    S.mode = on ? 'figma' : 'idle';
+    if (on) {
+      if (S.respOpen) closeResponsive();
+      S.paused = false;
+      setDockVisible(true);
     }
+    for (const overlay of [panel, bmOverlay, distOverlay, rulers]) overlay.style.display = 'none';
+    resetCaptureStatus();
+    syncToolbar();
   }
 
   function combineSvgTexts(list) {
@@ -985,9 +1626,9 @@
   }
 
   async function makeCaptureThumb() {
-    const uiNodes = [figmaBar, figmaTray, schemaPrompt, toastEl, toolbar, panel];
-    const prev = uiNodes.map(n => n.style.display);
-    uiNodes.forEach(n => { n.style.display = 'none'; });
+    const uiNodes = [figmaBar, figmaTray, schemaPrompt, toastEl, panel, vpPop, measureStrip, hintPill, guideLayer, dragRuler, contrastBar, helpModal, auditHlLayer];
+    const prev = uiNodes.map(n => n.style.visibility);
+    uiNodes.forEach(n => { n.style.visibility = 'hidden'; });
     try {
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'jpeg', quality: 55 });
@@ -1001,20 +1642,16 @@
     } catch (_) {
       return null;
     } finally {
-      uiNodes.forEach((n, i) => { n.style.display = prev[i]; });
+      uiNodes.forEach((n, i) => { n.style.visibility = prev[i]; });
     }
   }
 
   function syncMiniThumb() {
     const mini = figmaBar.querySelector('#pl-fig-mini');
-    const sep = figmaBar.querySelector('#pl-fig-mini-sep');
-    if (!mini || !sep) return;
-    if (!figmaCaptures.length) { mini.style.display = 'none'; sep.style.display = 'none'; return; }
-    const last = figmaCaptures[figmaCaptures.length - 1];
-    mini.innerHTML = `${last.thumb ? `<img src="${U.escAttr(last.thumb)}" alt="">` : ''}${figmaCaptures.length >= 2 ? `<span class="pl-fig-mini-badge">${figmaCaptures.length}</span>` : ''}`;
-    mini.title = `${figmaCaptures.length} capture${figmaCaptures.length > 1 ? 's' : ''} — click to view / copy all`;
-    mini.style.display = 'inline-flex';
-    sep.style.display = 'block';
+    const count = figmaCaptures.length;
+    mini.textContent = `${count} capture${count === 1 ? '' : 's'}`;
+    mini.disabled = !count;
+    mini.setAttribute('aria-expanded', String(count > 0 && figmaTrayExpanded));
   }
 
   figmaBar.querySelector('#pl-fig-mini').addEventListener('click', e => {
@@ -1026,12 +1663,14 @@
 
   function renderFigmaTray() {
     syncMiniThumb();
-    if (!figmaCaptures.length || !figmaTrayExpanded) { figmaTray.style.display = 'none'; syncProgressOffset(); return; }
+    if (!figmaCaptures.length || !figmaTrayExpanded || figmaBar.style.display !== 'flex') { figmaTray.style.display = 'none'; syncProgressOffset(); return; }
     figmaTray.style.display = 'flex';
     figmaTray.innerHTML = `<span class="pl-fig-tray-label">Captures</span>` + figmaCaptures.map((c, i) => `
-      <div class="pl-fig-thumb" data-cap="${i}" title="${U.escAttr(c.label)} · ${c.nodes} layers">
-        ${c.thumb ? `<img src="${U.escAttr(c.thumb)}" alt="">` : `<span class="pl-fig-thumb-empty">${U.escHtml(c.kind)}</span>`}
-        <span class="pl-fig-thumb-name">${U.escHtml(c.label)}</span>
+      <div class="pl-fig-thumb">
+        <button type="button" class="pl-fig-thumb-copy" data-cap="${i}" aria-label="Copy ${U.escAttr(c.label)} to Figma">
+          ${c.thumb ? `<img src="${U.escAttr(c.thumb)}" alt="">` : `<span class="pl-fig-thumb-empty">${U.escHtml(c.kind)}</span>`}
+          <span class="pl-fig-thumb-name">${U.escHtml(c.label)}</span>
+        </button>
         <button class="pl-fig-thumb-rm" data-rm="${i}" title="Remove" aria-label="Remove capture">×</button>
       </div>`).join('') + (figmaCaptures.length >= 2
         ? `<button class="pl-fig-copyall" id="pl-fig-copyall">Copy all (${figmaCaptures.length})</button>` : '') +
@@ -1041,7 +1680,7 @@
       const c = figmaCaptures[Number(el.dataset.cap)];
       if (!c) return;
       const ok = c.html ? await U.copyHtml(c.html, ' ') : await U.copyText(c.svg || '');
-      finishProgressHud(ok ? 'Copied. Paste it in Figma (Ctrl+V).' : 'Clipboard write failed', ok ? 'done' : 'err');
+      finishProgressHud(ok ? `Copied. ${captureHint}.` : 'Clipboard write failed', ok ? 'done' : 'err');
     }));
     figmaTray.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', e => {
       e.stopPropagation();
@@ -1064,26 +1703,27 @@
   }
 
   async function copyAllCaptures() {
+    if (figmaBusy) return;
     if (!window.PLKiwi) await U.sendMsg({ type: 'PL_LOAD_FIGMA' });
     const savedSchema = (await chrome.storage.local.get('pl_user_figma_schema')).pl_user_figma_schema;
     if (savedSchema && savedSchema.schemaDeflatedB64 && window.PLKiwi && figmaCaptures.every(c => c.payload)) {
       try {
         const enc = await window.PLKiwi.composeNative(figmaCaptures.map(c => c.payload), savedSchema, 120);
         const ok = await U.copyHtml(enc.html, ' ');
-        showToast(ok ? `Copied all ${figmaCaptures.length} captures as native Auto Layout` : 'Clipboard write failed');
+        finishProgressHud(ok ? `Copied all ${figmaCaptures.length} captures. ${captureHint}.` : 'Clipboard write failed', ok ? 'done' : 'err');
         return;
       } catch (err) {
-        showToast(`Copy all (native) failed: ${(err && err.message) || err}`);
+        finishProgressHud(`Copy all failed: ${(err && err.message) || err}`, 'err');
         return;
       }
     }
     if (figmaCaptures.some(c => !c.svg)) {
-      showToast('These captures use different formats. Re-copy them as SVG to combine them.');
+      finishProgressHud('These captures use different formats. Re-copy them as SVG to combine them.', 'warn');
       return;
     }
     const combined = combineSvgTexts(figmaCaptures);
     const ok = combined ? await U.copyText(combined) : false;
-    showToast(ok ? `Copied all ${figmaCaptures.length} captures as layered SVG` : 'No SVG captures available for Copy all');
+    finishProgressHud(ok ? `Copied all ${figmaCaptures.length} captures. ${captureHint}.` : 'Could not copy the combined SVG.', ok ? 'done' : 'err');
   }
 
   function showSchemaPrompt(target) {
@@ -1194,24 +1834,21 @@
   }
 
   figmaBar.querySelector('#pl-fig-kiwi').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'kiwi', false); });
-  figmaBar.querySelector('#pl-fig-select').addEventListener('click', () => setFigmaScope('element'));
+  figSelect.addEventListener('click', () => { if (!figmaBusy) setElementCapture(S.mode !== 'figma'); });
   figMorePop.querySelector('#pl-fig-push').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'push', false); });
   figMorePop.querySelector('#pl-fig-json').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'json', false); });
   figMorePop.querySelector('#pl-fig-dl').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'json', true); });
   figMorePop.querySelector('#pl-fig-page').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'svg', false); });
   figMorePop.querySelector('#pl-fig-save-svg').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'svg', true); });
   figMorePop.querySelector('#pl-fig-schema').addEventListener('click', () => { closeFigPopovers(); openKiwiSchemaSetup(null); });
-  figmaBar.querySelector('#pl-fig-cancel').addEventListener('click', () => {
-    closeFigPopovers(); figmaBar.style.display = 'none'; figmaTray.style.display = 'none'; figmaTrayExpanded = false; syncProgressOffset(); S.mode = 'inspect'; syncToolbar();
-  });
 
   // Dual-backdrop (white + black) straight-alpha screenshot recovery for cross-origin tainted media
   async function shootManyTainted(els, recoverAlpha) {
     if (!els || !els.length || typeof recoverAlpha !== 'function') return [];
     const results = new Array(els.length).fill(null);
-    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, sidePanel, toastEl];
-    const prevDisp = uiNodes.map(n => n.style.display);
-    uiNodes.forEach(n => { n.style.display = 'none'; });
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, guideLayer, dragRuler, contrastBar, helpModal, auditHlLayer, figmaBar, figmaTray, schemaPrompt, sidePanel, toastEl];
+    const prevVisibility = uiNodes.map(n => n.style.visibility);
+    uiNodes.forEach(n => { n.style.visibility = 'hidden'; });
     const stage = document.createElement('div');
     stage.id = 'pl-alpha-stage';
     stage.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;pointer-events:none;';
@@ -1263,7 +1900,7 @@
     } catch (_) {}
     finally {
       stage.remove();
-      uiNodes.forEach((n, i) => { n.style.display = prevDisp[i]; });
+      uiNodes.forEach((n, i) => { n.style.visibility = prevVisibility[i]; });
     }
     return results;
   }
@@ -1274,11 +1911,11 @@
   async function captureLiveEmbeds(el) {
     if (!el || !el.isConnected) return null;
     const origY = window.scrollY;
-    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, progressHud, schemaPrompt, sidePanel, restoreBtn, paHover, paSpot, respStage, toastEl];
-    const prevDisp = uiNodes.map(n => n.style.display);
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, restoreBtn, paHover, paSpot, respStage, toastEl];
+    const prevVisibility = uiNodes.map(n => n.style.visibility);
     const hiddenFixed = [];
     try {
-      uiNodes.forEach(n => { n.style.display = 'none'; });
+      uiNodes.forEach(n => { n.style.visibility = 'hidden'; });
       el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
       const wait = Math.max(0, 560 - (Date.now() - embedShotState.last));
       if (wait) await U.sleep(wait);
@@ -1330,7 +1967,7 @@
       }
       window.scrollTo({ top: origY, behavior: 'instant' });
       await new Promise(r => requestAnimationFrame(r));
-      uiNodes.forEach((n, i) => { n.style.display = prevDisp[i]; });
+      uiNodes.forEach((n, i) => { n.style.visibility = prevVisibility[i]; });
     }
   }
 
@@ -1355,18 +1992,26 @@
 
   // An iframe replay can fire 'load' before a SPA has rendered anything.
   // Use innerText (excludes <script>/<style>!) so we don't falsely treat an unbooted app shell as ready.
-  async function waitForFrameReady(fr, timeout = 6000) {
+  async function waitForFrameReady(fr, timeout = 8000) {
     const t0 = Date.now();
+    let lastH = -1, stableAt = 0;
     while (Date.now() - t0 < timeout) {
       try {
         const d = fr.contentDocument;
         if (d && d.readyState === 'complete' && d.body) {
           const visibleText = (d.body.innerText || '').trim();
           const hasMedia = d.body.querySelector('img[src],svg,canvas,video');
-          if (visibleText.length > 20 || (visibleText.length > 0 && hasMedia)) { await U.sleep(250); return true; }
+          if (visibleText.length > 20 || (visibleText.length > 0 && hasMedia)) {
+            const h = Math.max(d.documentElement.scrollHeight || 0, d.body.scrollHeight || 0);
+            if (h !== lastH) { lastH = h; stableAt = Date.now(); }
+            else if (Date.now() - stableAt >= 650) {
+              if (d.fonts && d.fonts.ready) await Promise.race([d.fonts.ready, U.sleep(1000)]);
+              return true;
+            }
+          }
         }
       } catch (_) {}
-      await U.sleep(120);
+      await U.sleep(180);
     }
     return false;
   }
@@ -1392,10 +2037,10 @@
   // or cross-origin framed so DOM capture yields zero visible content, wrap a crisp lossless tab
   // snapshot in a valid pasteable <svg> so NOTHING ever pastes as a blank screen in Figma.
   async function captureVisualFallbackSvg() {
-    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, progressHud, schemaPrompt, sidePanel, toastEl];
-    const prevDisp = uiNodes.map(n => n.style.display);
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, paSpot, toastEl];
+    const prevVisibility = uiNodes.map(n => n.style.visibility);
     try {
-      uiNodes.forEach(n => { n.style.display = 'none'; });
+      uiNodes.forEach(n => { n.style.visibility = 'hidden'; });
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'png' });
       const dataUrl = shot && (shot.url || shot.dataUrl);
@@ -1408,15 +2053,23 @@
     } catch (_) {
       return null;
     } finally {
-      uiNodes.forEach((n, i) => { n.style.display = prevDisp[i]; });
+      uiNodes.forEach((n, i) => { n.style.visibility = prevVisibility[i]; });
     }
   }
 
   async function runFigmaCopy(target, format = 'kiwi', download = false) {
+    if (figmaBusy) return;
+    figmaBusy = true;
+    figCopy.setAttribute('aria-disabled', 'true');
+    figSelect.setAttribute('aria-disabled', 'true');
+    if (S.mode === 'figma') setElementCapture(false);
     try { return await performFigmaCopy(target, format, download); }
     catch (err) {
       finishProgressHud(`Export failed: ${err?.message || err}`, 'err', 4800);
-      S.mode = 'inspect'; syncToolbar();
+    } finally {
+      figmaBusy = false;
+      figCopy.removeAttribute('aria-disabled');
+      figSelect.removeAttribute('aria-disabled');
     }
   }
 
@@ -1425,7 +2078,6 @@
     const isPush = format === 'push';
     const isJson = format === 'json' || isPush;
     let savedSchema = null;
-    let autoSvgFallback = false;
     const captureLabel = (target === document.body || target === document.documentElement)
       ? (location.hostname || 'Whole page')
       : String(U.selectorOf(target || document.body) || 'Element').slice(0, 28);
@@ -1436,7 +2088,6 @@
       // Otherwise copy guaranteed, visually-verified editable layered SVG immediately.
       if (!cfg.pl_native_kiwi_enabled || !savedSchema || !savedSchema.schemaDeflatedB64) {
         isKiwi = false;
-        autoSvgFallback = true;
       }
     }
     const sz = figmaTargetSize();
@@ -1447,7 +2098,6 @@
       return r.width >= 60 && r.height >= 40;
     });
     closeFigPopovers();
-    figmaBar.style.display = 'flex';
     const onProgress = (pct, label) => showProgressHud(pct, label);
     showProgressHud(2, hasLiveEmbeds ? 'Preparing page & live maps…' : lockedApp ? 'Capturing live app workspace…' : sz ? `Preparing ${sz.w}×${sz.h} viewport…` : 'Starting capture…');
     let res = null;
@@ -1502,7 +2152,7 @@
         captureSource = 'visual-fallback';
       } else if (!res?.svg || res.painted === false) {
         finishProgressHud('No visible content captured. Try Select element.', 'warn', 4800);
-        S.mode = 'inspect'; syncToolbar(); return;
+        return;
       }
     }
     if (isKiwi) {
@@ -1514,7 +2164,7 @@
         showProgressHud(98, 'Writing to clipboard…');
         const ok = await U.copyHtml(enc.html, ' ');
         if (!ok) throw new Error('clipboard write failed');
-        finishProgressHud('Copied. Paste it in Figma (Ctrl+V).', 'done', 4000);
+        finishProgressHud(`Copied. ${captureHint}.`, 'done', 4000);
         if (ok) await pushFigmaCapture({
           label: captureLabel, kind: 'kiwi', nodes: enc.nodes, html: enc.html,
           payload: res.payload, width: Number(res.payload && res.payload.width) || 1024,
@@ -1522,10 +2172,8 @@
         });
       } catch (err) {
         showProgressHud(20, 'Switching to editable SVG…');
-        return runFigmaCopy(target, 'svg', false);
+        return performFigmaCopy(target, 'svg', false);
       }
-      S.mode = 'figma';
-      syncToolbar();
       return;
     }
     if (isPush) {
@@ -1558,7 +2206,7 @@
     } else {
       if (!res.svg || res.nodes < 1 || !/<(?:text|rect|path|image|line|polygon|circle|ellipse|polyline|use)\b/i.test(res.svg)) {
         finishProgressHud('No visible content captured. Try Select element.', 'warn', 4500);
-        S.mode = 'inspect'; syncToolbar(); return;
+        return;
       }
       showProgressHud(97, 'Copying to clipboard…');
       const ok = await U.copyText(res.svg);
@@ -1566,10 +2214,10 @@
       finishProgressHud(
         !ok ? 'Clipboard write failed — click once on the page and retry'
           : res.visualFallback
-            ? 'Copied visual snapshot (canvas app). Paste in Figma.'
+            ? `Copied visual snapshot. ${captureHint}.`
             : lowContent
               ? `Copied ${res.width}×${res.height} (${res.nodes} shapes, 0 text/images)`
-              : 'Copied. Paste it in Figma (Ctrl+V).',
+              : `Copied. ${captureHint}.`,
         !ok ? 'err' : (lowContent && !res.visualFallback) ? 'warn' : 'done',
         (lowContent || res.visualFallback) ? 4500 : 3800
       );
@@ -1583,8 +2231,6 @@
     if (res.needsOrigins && res.needsOrigins.length) {
       U.sendMsg({ type: 'PL_REQUEST_HOSTS', origins: res.needsOrigins, purpose: 'images' });
     }
-    S.mode = 'inspect';
-    syncToolbar();
   }
 
   // ── Side Panel: Element Tab & Page Tab ─────────────────────────
@@ -1647,13 +2293,18 @@
   }
 
   async function renderSidePanel() {
+    clearAuditHighlights();
     if (!S.panelOpen) { sidePanel.style.display = 'none'; fitFixedElements(false); return; }
     sidePanel.style.display = 'flex';
-    fitFixedElements(true);
+    fitFixedElements(window.innerWidth > 640);
     sidePanel.querySelectorAll('.pl-sp-tabs button').forEach(b => b.classList.toggle('pl-active', b.dataset.tab === S.panelTab));
     const subtabs = sidePanel.querySelector('#pl-sp-subtabs');
     subtabs.style.display = S.panelTab === 'page' ? 'flex' : 'none';
-    subtabs.querySelectorAll('button').forEach(b => b.classList.toggle('pl-active', b.dataset.pv === S.pageView));
+    subtabs.querySelectorAll('button').forEach(b => {
+      const active = b.dataset.pv === S.pageView;
+      b.classList.toggle('pl-active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
     const body = sidePanel.querySelector('#pl-sp-body');
 
     if (S.panelTab === 'element') {
@@ -1865,8 +2516,10 @@
 
     const elText = (el.innerText || '').trim().slice(0, 600);
     const elFg = U.formatColor(cs.color, S.colorFmt);
-    const elBg = U.formatColor(cs.backgroundColor, S.colorFmt);
-    const elFont = (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim();
+    const elRawBg = U.parseColor(cs.backgroundColor);
+    const elEffBg = U.effectiveBackdrop(el);
+    const elBg = elRawBg ? U.formatColor(elRawBg, S.colorFmt) : (elEffBg ? `${U.formatColor(elEffBg, S.colorFmt)} (eff)` : 'transparent');
+    const elFont = U.resolveFontStack(el).family || (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim();
     const computedLines = ['width','height','display','padding','margin','font-family','font-size','font-weight','line-height','letter-spacing','color','background-color','border-radius','box-shadow']
       .map(p => `${p}: ${cs.getPropertyValue(p)};`).join('\n');
     const getMatchedSourceCss = target => {
@@ -2100,7 +2753,55 @@
   }
 
   async function renderPageTab(body) {
-    if (S.pageView === 'overview') {
+    if (S.pageView === 'contrast') {
+      const results = [], limit = 5000, shown = 100;
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+        acceptNode: el => U.isOwnUi(el) || el.matches('script,style,template,noscript,select,svg')
+          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+      });
+      let el, visited = 0;
+      while (visited < limit && (el = walker.nextNode())) {
+        visited++;
+        const text = [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join(' ').trim();
+        if (!text || !el.getClientRects().length || el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue;
+        const css = getComputedStyle(el);
+        if (css.visibility !== 'visible' || Number(css.opacity) === 0) continue;
+        results.push({ el, text: text.replace(/\s+/g, ' ').slice(0, 90), contrast: U.textContrast(el) });
+      }
+      const failures = results.filter(r => r.contrast?.label === 'Fail').length;
+      const unknown = results.filter(r => !r.contrast).length;
+      const order = contrast => contrast?.label === 'Fail' ? 0 : contrast ? 2 : 1;
+      results.sort((a, b) => order(a.contrast) - order(b.contrast) || (a.contrast?.ratio ?? 0) - (b.contrast?.ratio ?? 0));
+      const capped = visited === limit && !!walker.nextNode();
+      body.innerHTML = `<section class="pl-sp-sec">
+        <div class="pl-sp-sec-title"><span>Text contrast</span><button type="button" class="pl-btn" id="pl-contrast-rescan">Rescan</button></div>
+        <div id="pl-contrast-summary" role="status">${failures} below AA &middot; ${results.length - failures - unknown} meet AA &middot; ${unknown} need review</div>
+        <div class="pl-contrast-note">Estimates for page text on solid backgrounds, not a full WCAG audit. Images, gradients, and overlapping layers may need manual review.${capped ? ` Scanned the first ${limit} elements.` : ''}${results.length > shown ? ` Showing ${shown} of ${results.length} text elements.` : ''}</div>
+        ${results.slice(0, shown).map(({ el, text, contrast }, i) => `<button type="button" class="pl-contrast-row" data-contrast-index="${i}">
+          <span><strong>${U.escHtml(text)}</strong><small>${U.escHtml(U.selectorOf(el))}</small></span>
+          <span class="${contrast?.cls || ''}">${contrast ? `${contrast.ratio.toFixed(2)}:1 &middot; ${contrast.label}` : 'Needs review'}</span>
+        </button>`).join('') || '<div class="pl-contrast-note">No visible text elements found.</div>'}
+      </section>`;
+      body.querySelector('#pl-contrast-rescan').addEventListener('click', () => {
+        renderPageTab(body);
+        body.querySelector('#pl-contrast-rescan').focus();
+      });
+      body.querySelectorAll('[data-contrast-index]').forEach(btn => btn.addEventListener('click', () => {
+        const target = results[Number(btn.dataset.contrastIndex)].el;
+        if (!target.isConnected) { showToast('Text is no longer on the page. Rescan to update.'); return; }
+        if (window.innerWidth <= 640) {
+          S.panelOpen = false;
+          renderSidePanel();
+          syncToolbar();
+          if (figmaBar.style.display === 'flex') figTools.focus({ preventScroll: true });
+        }
+        target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        const r = target.getBoundingClientRect();
+        clearTimeout(paSpot._plContrastTimer);
+        paSpot.style.cssText = `display:block;left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px;`;
+        paSpot._plContrastTimer = setTimeout(() => { paSpot.style.display = 'none'; }, 2200);
+      }));
+    } else if (S.pageView === 'overview') {
       const getMeta = sel => document.querySelector(sel)?.getAttribute('content') || '';
       const ogImg = getMeta('meta[property="og:image:secure_url"]') || getMeta('meta[property="og:image"]') || getMeta('meta[name="twitter:image"]');
       const ogTitle = getMeta('meta[property="og:title"]') || getMeta('meta[name="twitter:title"]') || document.title;
@@ -2155,7 +2856,51 @@
         <div class="pl-sp-sec">
           <div class="pl-sp-sec-title"><span>Meta Tags</span><button class="pl-btn" id="pl-copy-meta">Copy</button></div>
           <pre class="pl-code">${U.escHtml(metaBlock)}</pre>
+        </div>
+        <div class="pl-sp-sec" id="pl-offgrid-sec">
+          <div class="pl-sp-sec-title">
+            <span>Off-grid Audit</span>
+            <span style="display:inline-flex;gap:4px">
+              <button type="button" class="pl-btn ${S.auditStep === 4 ? 'pl-btn-primary' : ''}" data-og-step="4">4px</button>
+              <button type="button" class="pl-btn ${S.auditStep === 8 ? 'pl-btn-primary' : ''}" data-og-step="8">8px</button>
+            </span>
+          </div>
+          <div id="pl-offgrid-list"></div>
         </div>`;
+      const ogList = body.querySelector('#pl-offgrid-list');
+      const renderOffGrid = () => {
+        const items = scanOffGrid(S.auditStep);
+        if (!items.length) { ogList.innerHTML = `<div class="pl-contrast-note">All scanned spacing & radii align to the ${S.auditStep}px grid.</div>`; return; }
+        ogList.innerHTML = items.map(it => `<button type="button" class="pl-contrast-row" data-og-val="${it.val}">
+          <span><strong>${it.val}px</strong> <small>(${it.count} uses)</small></span>
+          <span class="pl-offgrid-badge">off ${S.auditStep}px</span>
+        </button>`).join('');
+        ogList.querySelectorAll('[data-og-val]').forEach(btn => btn.addEventListener('click', () => {
+          const val = Number(btn.dataset.ogVal);
+          if (S.auditHlVal === val) { clearAuditHighlights(); return; }
+          clearAuditHighlights();
+          S.auditHlVal = val;
+          const match = items.find(i => i.val === val);
+          if (!match) return;
+          for (const el of match.els) {
+            if (!el.isConnected) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < 2 || r.height < 2) continue;
+            const bx = mk('div', '', 'pl-audit-box');
+            bx.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;`;
+            auditHlLayer.appendChild(bx);
+          }
+          if (match.els[0]?.isConnected) match.els[0].scrollIntoView({ block: 'center', behavior: 'instant' });
+          showToast(`Highlighted ${match.els.length} element(s) using ${val}px`);
+        }));
+      };
+      renderOffGrid();
+      body.querySelectorAll('[data-og-step]').forEach(btn => btn.addEventListener('click', () => {
+        S.auditStep = Number(btn.dataset.ogStep);
+        clearAuditHighlights();
+        body.querySelectorAll('[data-og-step]').forEach(b => b.classList.toggle('pl-btn-primary', Number(b.dataset.ogStep) === S.auditStep));
+        renderOffGrid();
+      }));
       body.querySelector('#pl-copy-meta')?.addEventListener('click', () => { U.copyText(metaBlock); showToast('Copied meta tags'); });
       body.querySelectorAll('[data-social-img]').forEach(b => b.addEventListener('click', async () => {
         const c = socialCards[Number(b.dataset.socialImg)];
@@ -2794,6 +3539,7 @@
   }
 
   async function openResponsive() {
+    if (S.mode === 'figma') setElementCapture(false);
     S.respOpen = true;
     frameInspectState = null;
     await U.sendMsg({ type: 'PL_ALLOW_FRAMING' });
@@ -3319,13 +4065,38 @@
   colorMenu.addEventListener('click', e => {
     const b = e.target.closest('button[data-ctool]');
     if (!b) return;
-    colorTool = b.dataset.ctool;
-    try { chrome.storage.local.set({ pl_color_tool: colorTool }); } catch (_) {}
+    const pick = b.dataset.ctool;
     colorMenu.style.display = 'none';
+    if (pick === 'contrastpair') { openContrastPair(); syncToolbar(); return; }
+    colorTool = pick;
+    try { chrome.storage.local.set({ pl_color_tool: colorTool }); } catch (_) {}
     if (colorTool === 'imagepal') { S.mode = 'imagepal'; showToast('Click any image on the page'); }
     else runEyedropper();
     syncToolbar();
   });
+
+  function setToolsOpen(open) {
+    toolbar.style.display = open ? 'flex' : 'none';
+    figTools.setAttribute('aria-expanded', String(open));
+    if (!open) { colorMenu.style.display = 'none'; lgPop.style.display = 'none'; }
+    syncToolbar();
+    syncProgressOffset();
+  }
+  figTools.addEventListener('click', () => {
+    closeFigPopovers();
+    setToolsOpen(toolbar.style.display !== 'flex');
+  });
+
+  function setDockVisible(visible) {
+    figmaBar.style.display = visible ? 'flex' : 'none';
+    restoreBtn.style.display = !visible && S.active ? 'inline-flex' : 'none';
+    if (!visible) {
+      closeFigPopovers();
+      setToolsOpen(false);
+      figmaTrayExpanded = false;
+    }
+    renderFigmaTray();
+  }
 
   toolbar.addEventListener('click', e => {
     const btn = e.target.closest('button[data-act]');
@@ -3334,10 +4105,15 @@
     closeFigPopovers();
     if (act !== 'color-menu') colorMenu.style.display = 'none';
     if (act !== 'grid-opts' && act !== 'grid') lgPop.style.display = 'none';
-    if (act !== 'figma') { figmaBar.style.display = 'none'; figmaTray.style.display = 'none'; figmaTrayExpanded = false; syncProgressOffset(); }
+    if (['inspect', 'measure', 'color'].includes(act) && S.mode === 'figma') setElementCapture(false);
 
-    if (act === 'inspect') { S.mode = 'inspect'; S.paused = false; }
-    else if (act === 'measure') { S.mode = S.mode === 'measure' ? 'inspect' : 'measure'; S.paused = false; distOverlay.style.display = 'none'; drawRulers(curCursor.x, curCursor.y); }
+    if (act === 'inspect') { S.mode = 'inspect'; S.paused = false; dragRuler.style.display = 'none'; dragRuler._justDragged = false; showHint('<kbd>Space</kbd> pin card · <kbd>↑/↓</kbd> parent/child'); }
+    else if (act === 'measure') {
+      S.mode = S.mode === 'measure' ? 'inspect' : 'measure'; S.paused = false;
+      distOverlay.style.display = 'none'; dragRuler.style.display = 'none'; dragRuler._justDragged = false;
+      drawRulers(curCursor.x, curCursor.y);
+      if (S.mode === 'measure') showHint('Drag to measure · Hold <kbd>Alt</kbd> for parent · <kbd>U</kbd> units');
+    }
     else if (act === 'grid') { S.gridOn = !S.gridOn; renderGrid(); }
     else if (act === 'grid-opts') {
       const show = lgPop.style.display !== 'block';
@@ -3345,6 +4121,8 @@
         syncGridPop();
         const r = btn.getBoundingClientRect();
         lgPop.style.left = `${U.clamp(r.left + r.width / 2, 146, window.innerWidth - 146)}px`;
+        if (figmaBar.classList.contains('pl-top-dock')) { lgPop.style.top = `${Math.round(figmaBar.getBoundingClientRect().bottom + 8)}px`; lgPop.style.bottom = 'auto'; }
+        else { lgPop.style.bottom = `${window.innerHeight - figmaBar.getBoundingClientRect().top + 8}px`; lgPop.style.top = 'auto'; }
         lgPop.style.display = 'block';
         if (!S.gridOn) { S.gridOn = true; renderGrid(); }
       } else lgPop.style.display = 'none';
@@ -3359,20 +4137,16 @@
       if (show) {
         const r = btn.getBoundingClientRect();
         colorMenu.style.left = `${U.clamp(r.left + r.width / 2, 128, window.innerWidth - 128)}px`;
+        if (figmaBar.classList.contains('pl-top-dock')) { colorMenu.style.top = `${Math.round(figmaBar.getBoundingClientRect().bottom + 8)}px`; colorMenu.style.bottom = 'auto'; }
+        else { colorMenu.style.bottom = `${window.innerHeight - figmaBar.getBoundingClientRect().top + 8}px`; colorMenu.style.top = 'auto'; }
       }
     }
-    else if (act === 'figma') {
-      const show = figmaBar.style.display !== 'flex';
-      figmaBar.style.display = show ? 'flex' : 'none';
-      if (!show) { figmaTray.style.display = 'none'; figmaTrayExpanded = false; }
-      else syncMiniThumb();
-      syncProgressOffset();
-      S.mode = show ? 'figma' : 'inspect';
-    }
     else if (act === 'responsive') { S.respOpen ? closeResponsive() : openResponsive(); }
+    else if (act === 'outlines') { setOutlines(!S.outlineOn); showToast(S.outlineOn ? 'Outlines on (Shift+O)' : 'Outlines off'); }
+    else if (act === 'help') { openHelpModal(); }
     else if (act === 'sidepanel') { S.panelOpen = !S.panelOpen; renderSidePanel(); }
     else if (act === 'pause') { S.paused = !S.paused; showToast(S.paused ? 'Paused (P)' : 'Resumed (P)'); }
-    else if (act === 'hide') { toolbar.style.display = 'none'; figmaBar.style.display = 'none'; figmaTray.style.display = 'none'; restoreBtn.style.display = 'inline-flex'; }
+    else if (act === 'hide') { if (S.mode === 'figma') setElementCapture(false); setDockVisible(false); restoreBtn.focus(); }
     else if (act === 'quit') deactivate();
     syncToolbar();
   });
@@ -3386,7 +4160,7 @@
       (index + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
     buttons[next].focus();
   });
-  restoreBtn.addEventListener('click', () => { toolbar.style.display = 'flex'; restoreBtn.style.display = 'none'; });
+  restoreBtn.addEventListener('click', () => { setDockVisible(true); figTools.focus(); });
 
   sidePanel.querySelector('#pl-sp-design-cta').addEventListener('click', openDesignMdModal);
   sidePanel.querySelector('#pl-sp-dock').addEventListener('click', () => {
@@ -3430,8 +4204,19 @@
     S.curEl = el;
     if (S.mode === 'measure') {
       drawRulers(e.clientX, e.clientY);
-      if (S.refEl) renderDistances(S.refEl, el);
-      else renderBoxModel(el);
+      bmOverlay.style.display = 'none';
+      if (e.altKey && el.parentElement && el.parentElement !== document.documentElement) {
+        renderDistances(el.parentElement, el, false);
+      } else if (S.nbrLock) {
+        distRef.classList.toggle('pl-ref-locked', Boolean(S.refEl));
+        renderNeighbourDistances(S.refEl || el);
+      } else if (S.refEl && S.refEl !== el) {
+        renderDistances(S.refEl, el, true);
+      } else {
+        // Figma-style instant spacing on hover (even before locking a reference!)
+        distRef.classList.toggle('pl-ref-locked', Boolean(S.refEl === el));
+        renderNeighbourDistances(el);
+      }
       panel.style.display = 'none';
     } else if (S.mode === 'inspect' || S.mode === 'figma' || S.mode === 'imagepal') {
       rulers.style.display = 'none';
@@ -3452,11 +4237,26 @@
       if (colorMenu.style.display === 'flex') { colorMenu.style.display = 'none'; syncToolbar(); }
       if (lgPop.style.display === 'block') { lgPop.style.display = 'none'; syncToolbar(); }
     }
-    if (S.paused || U.isOwnUi(e.target)) return;
+    if (S.paused || (S.mode === 'idle' && !S.contrastPick) || U.isOwnUi(e.target)) return;
+    if (dragRuler._justDragged) return;
     const el = targetUnder(e.clientX, e.clientY);
     if (!el) return;
     e.preventDefault();
     e.stopPropagation();
+    if (S.contrastPick) {
+      const cs = getComputedStyle(el);
+      const fg = U.parseColor(cs.color);
+      const bg = U.effectiveBackdrop(el);
+      if (S.contrastPick.step === 1) {
+        S.contrastPick.c1 = fg; S.contrastPick.step = 2;
+        renderContrastBar(fg, null, 'Click element 2 (background)…');
+      } else {
+        const c1 = S.contrastPick.c1;
+        S.contrastPick = null;
+        renderContrastBar(c1, bg);
+      }
+      return;
+    }
     if (S.mode === 'figma') {
       runFigmaCopy(el);
     } else if (S.mode === 'imagepal') {
@@ -3465,8 +4265,17 @@
       else showToast('Click an <img> element');
       S.mode = 'inspect'; syncToolbar();
     } else if (S.mode === 'measure') {
-      S.refEl = el;
-      showToast('Reference locked — hover another element to measure');
+      if (S.refEl === el) {
+        S.refEl = null;
+        distRef.classList.remove('pl-ref-locked');
+        renderNeighbourDistances(el);
+        showToast('Reference unlocked');
+      } else {
+        S.refEl = el;
+        distRef.classList.add('pl-ref-locked');
+        renderNeighbourDistances(el);
+        showToast('Reference locked — hover another element (click again or Esc to unlock)');
+      }
     } else {
       S.selectedEl = el;
       if (S.panelOpen && S.panelTab === 'element') renderSidePanel();
@@ -3514,16 +4323,26 @@
   }
 
   function onKeyDown(e) {
-    if (!S.active || U.isTypingTarget(e.target)) return;
-    if (toolbar.contains(e.target) && (e.key === ' ' || e.key === 'Enter')) return;
+    if (!S.active || (U.isTypingTarget(e.target) && e.key !== 'Escape')) return;
+    if (U.isOwnUi(e.target) && (e.key === ' ' || e.key === 'Enter')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (figSizePop.style.display === 'flex' || figMorePop.style.display === 'flex') { closeFigPopovers(); return; }
+      if (helpModal.style.display === 'flex') { openHelpModal(false); return; }
+      if (contrastBar.style.display === 'flex') { contrastBar.style.display = 'none'; S.contrastPick = null; return; }
+      if (S.auditHlVal !== null) { clearAuditHighlights(); return; }
+      if (S.focusedGuide != null) { S.focusedGuide = null; renderGuides(); return; }
+      if (dragRuler.style.display === 'block') { dragRuler.style.display = 'none'; dragRuler._justDragged = false; return; }
+      if (S.mode === 'measure' && S.refEl) { S.refEl = null; distRef.classList.remove('pl-ref-locked'); distOverlay.style.display = 'none'; return; }
+      if (figSizePop.style.display === 'flex' || figMorePop.style.display === 'flex' || vpPop.style.display === 'flex') {
+        const trigger = figmaBar.querySelector(vpPop.style.display === 'flex' ? '#pl-vp-chip' : (figSizePop.style.display === 'flex' ? '#pl-fig-size-btn' : '#pl-fig-more-btn'));
+        closeFigPopovers(); trigger?.focus(); return;
+      }
       if (colorMenu.style.display === 'flex') { colorMenu.style.display = 'none'; return; }
       if (xpModal.style.display === 'flex') { xpModal.style.display = 'none'; return; }
       if (fontModal.style.display === 'flex') { fontModal.style.display = 'none'; return; }
       if (assetModal.style.display === 'flex') { assetModal.style.display = 'none'; return; }
-      if (figmaBar.style.display === 'flex') { figmaBar.style.display = 'none'; figmaTray.style.display = 'none'; figmaTrayExpanded = false; syncProgressOffset(); S.mode = 'inspect'; syncToolbar(); return; }
+      if (S.mode === 'figma') { setElementCapture(false); figSelect.focus(); return; }
+      if (figmaTrayExpanded) { figmaTrayExpanded = false; renderFigmaTray(); figmaBar.querySelector('#pl-fig-mini').focus(); return; }
         if (dsModal.style.display === 'flex') {
           if (dsModal._plDesignClose) dsModal._plDesignClose();
           else dsModal.style.display = 'none';
@@ -3534,12 +4353,42 @@
       if (S.respOpen) { closeResponsive(); return; }
       if (pinnedCards.length) { pinnedCards.pop().remove(); return; }
       if (S.panelOpen) { S.panelOpen = false; renderSidePanel(); syncToolbar(); return; }
+      if (toolbar.style.display === 'flex') { setToolsOpen(false); figTools.focus(); return; }
       deactivate();
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (U.keyIs(e, 'Digit1')) { S.mode = 'inspect'; syncToolbar(); }
-    else if (U.keyIs(e, 'KeyM')) { S.mode = S.mode === 'measure' ? 'inspect' : 'measure'; drawRulers(curCursor.x, curCursor.y); syncToolbar(); }
+    // Focused guide nudge & delete
+    if (S.focusedGuide != null && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Delete', 'Backspace'].includes(e.key)) {
+      const g = S.guides.find(x => x.id === S.focusedGuide);
+      if (g) {
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault();
+          S.guides = S.guides.filter(x => x.id !== g.id);
+          S.focusedGuide = null;
+          renderGuides(); syncMeasureStrip(); return;
+        }
+        const delta = e.shiftKey ? 10 : 1;
+        if (g.axis === 'v' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+          e.preventDefault();
+          g.pos = U.clamp(g.pos + (e.key === 'ArrowRight' ? delta : -delta), 0, window.innerWidth);
+          renderGuides(); return;
+        }
+        if (g.axis === 'h' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          e.preventDefault();
+          g.pos = U.clamp(g.pos + (e.key === 'ArrowDown' ? delta : -delta), 0, window.innerHeight);
+          renderGuides(); return;
+        }
+      }
+    }
+    if (e.key === '?') { e.preventDefault(); openHelpModal(); return; }
+    if (S.mode === 'figma' && ['Digit1', 'KeyM', 'KeyC', 'KeyH'].includes(e.code)) setElementCapture(false);
+    if (U.keyIs(e, 'Digit1')) { S.mode = 'inspect'; dragRuler.style.display = 'none'; dragRuler._justDragged = false; syncToolbar(); showHint('<kbd>Space</kbd> pin card · <kbd>↑/↓</kbd> parent/child'); }
+    else if (U.keyIs(e, 'KeyM')) { S.mode = S.mode === 'measure' ? 'inspect' : 'measure'; dragRuler.style.display = 'none'; dragRuler._justDragged = false; drawRulers(curCursor.x, curCursor.y); syncToolbar(); if (S.mode === 'measure') showHint('Drag to measure · Hold <kbd>Alt</kbd> for parent · <kbd>U</kbd> units'); }
+    else if (U.keyIs(e, 'KeyU') && S.mode === 'measure') { cycleUnit(); }
+    else if (U.keyIs(e, 'KeyN') && S.mode === 'measure') { S.nbrLock = !S.nbrLock; if (S.nbrLock && (S.refEl || S.curEl)) renderNeighbourDistances(S.refEl || S.curEl); else distOverlay.style.display = 'none'; syncMeasureStrip(); }
+    else if (U.keyIs(e, 'KeyV')) { addGuide('v', curCursor.x || Math.round(window.innerWidth / 2)); }
+    else if (U.keyIs(e, 'KeyS') && (S.mode === 'measure' || S.guides.length)) { S.snapOn = !S.snapOn; syncMeasureStrip(); showToast(S.snapOn ? 'Edge snap on' : 'Edge snap off'); }
     else if (U.keyIs(e, 'KeyG')) {
       if (e.shiftKey) { syncGridPop(); lgPop.style.display = lgPop.style.display === 'block' ? 'none' : 'block'; }
       else { S.gridOn = !S.gridOn; renderGrid(); syncToolbar(); }
@@ -3550,38 +4399,48 @@
     }
     else if (U.keyIs(e, 'KeyF')) {
       if (e.shiftKey) runFigmaCopy(document.body);
-      else if (figmaScope === 'element') {
-        S.mode = 'figma'; figmaBar.style.display = 'none'; figmaTray.style.display = 'none';
-        showToast('Click an element to copy it'); syncToolbar();
-      } else {
-        S.mode = 'figma'; figmaBar.style.display = 'flex';
-        showToast('Entire page selected — choose a size or switch to Select element'); syncToolbar();
-      }
+      else if (!figmaBusy) setElementCapture(S.mode !== 'figma');
     }
     else if (U.keyIs(e, 'KeyR')) { S.respOpen ? closeResponsive() : openResponsive(); }
-    else if (U.keyIs(e, 'KeyO')) { S.panelOpen = !S.panelOpen; renderSidePanel(); syncToolbar(); }
+    else if (U.keyIs(e, 'KeyO')) {
+      if (e.shiftKey) { setOutlines(!S.outlineOn); showToast(S.outlineOn ? 'Outlines on (Shift+O)' : 'Outlines off'); }
+      else { S.panelOpen = !S.panelOpen; renderSidePanel(); syncToolbar(); }
+    }
     else if (U.keyIs(e, 'KeyP')) { S.paused = !S.paused; showToast(S.paused ? 'Paused' : 'Resumed'); syncToolbar(); }
     else if (U.keyIs(e, 'KeyH')) {
-      const hidden = toolbar.style.display === 'none';
-      toolbar.style.display = hidden ? 'flex' : 'none';
-      restoreBtn.style.display = hidden ? 'none' : 'inline-flex';
+      if (e.shiftKey) addGuide('h', curCursor.y || Math.round(window.innerHeight / 2));
+      else setDockVisible(figmaBar.style.display !== 'flex');
     }
     else if (e.code === 'Space' && S.mode === 'inspect') { e.preventDefault(); pinCurrent(); }
-    else if (e.code === 'ArrowUp' && S.curEl?.parentElement) { e.preventDefault(); S.curEl = S.curEl.parentElement; renderBoxModel(S.curEl); }
-    else if (e.code === 'ArrowDown' && S.curEl?.firstElementChild) { e.preventDefault(); S.curEl = S.curEl.firstElementChild; renderBoxModel(S.curEl); }
+    else if (e.code === 'ArrowUp' && S.mode !== 'idle' && !U.isOwnUi(e.target) && S.curEl?.parentElement) { e.preventDefault(); S.curEl = S.curEl.parentElement; renderBoxModel(S.curEl); }
+    else if (e.code === 'ArrowDown' && S.mode !== 'idle' && !U.isOwnUi(e.target) && S.curEl?.firstElementChild) { e.preventDefault(); S.curEl = S.curEl.firstElementChild; renderBoxModel(S.curEl); }
   }
 
-  function activate(mode = 'inspect') {
+  function onResize() {
+    syncVpChip();
+    if (S.dockPos) applyDockPos(S.dockPos);
+    positionMeasureStrip();
+    if (S.guides.length) renderGuides();
+  }
+
+  function activate(mode = 'idle') {
     S.active = true;
-    S.mode = mode;
+    if ((mode === 'figma-page' || mode === 'figma-element') && S.respOpen) closeResponsive();
+    S.mode = ['inspect', 'measure'].includes(mode) ? mode : 'idle';
     S.paused = false;
-    toolbar.style.display = 'flex';
-    restoreBtn.style.display = 'none';
+    for (const overlay of [panel, bmOverlay, distOverlay, rulers]) overlay.style.display = 'none';
+    setDockVisible(true);
+    if (S.dockPos) applyDockPos(S.dockPos);
+    if (S.mode !== 'idle') setToolsOpen(true);
+    if (!figmaBusy) resetCaptureStatus();
     syncToolbar();
     document.addEventListener('mousemove', onMouseMove, true);
+    document.addEventListener('mousedown', startDragRuler, true);
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKeyDown, true);
-    showToast('PixelLens ready — 1 Inspect · M Measure · F Figma · O Panel');
+    window.addEventListener('resize', onResize);
+    if (mode === 'figma-element' && !figmaBusy) setElementCapture(true);
+    if (mode === 'figma-page') runFigmaCopy(document.body);
   }
 
   function deactivate() {
@@ -3589,6 +4448,15 @@
     schemaPrompt.style.display = 'none';
     S.respOpen && closeResponsive();
     clearFontTrack();
+    setOutlines(false);
+    clearGuides();
+    clearAuditHighlights();
+    dragRuler.style.display = 'none';
+    hintPill.style.display = 'none';
+    measureStrip.style.display = 'none';
+    contrastBar.style.display = 'none'; S.contrastPick = null;
+    helpModal.style.display = 'none';
+    vpPop.style.display = 'none';
     pinnedCards.forEach(c => c.remove()); pinnedCards = [];
     bmOverlay.style.display = 'none';
     distOverlay.style.display = 'none';
@@ -3597,8 +4465,8 @@
     lgPop.style.display = 'none';
     colorMenu.style.display = 'none';
     panel.style.display = 'none';
-    toolbar.style.display = 'none';
-    restoreBtn.style.display = 'none';
+    setDockVisible(false);
+    resetCaptureStatus();
     sidePanel.style.display = 'none';
     fitFixedElements(false);
     imgPalModal.style.display = 'none';
@@ -3607,18 +4475,17 @@
     assetModal.style.display = 'none';
     fontModal.style.display = 'none';
     xpModal.style.display = 'none';
-    figmaBar.style.display = 'none';
-    figmaTray.style.display = 'none';
-    progressHud.style.display = 'none';
     closeFigPopovers();
     paHover.style.display = 'none';
     paSpot.style.display = 'none';
     document.removeEventListener('mousemove', onMouseMove, true);
+    document.removeEventListener('mousedown', startDragRuler, true);
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('resize', onResize);
   }
 
-  function toggle() { S.active ? deactivate() : activate('inspect'); }
+  function toggle() { S.active ? deactivate() : activate(); }
   window.__plToggle = toggle;
   window.__plResponsiveTest = {
     open(url) { S.active = true; S.respOpen = true; frameInspectState = null; if (url) S.respUrl = new URL(url, location.href).href; renderResponsive(); syncToolbar(); },
@@ -3628,7 +4495,7 @@
   const onMsg = (msg, sender, reply) => {
     if (!msg) return false;
     if (msg.type === 'PL_TOGGLE') { toggle(); reply({ active: S.active }); return false; }
-    if (msg.type === 'PL_ACTIVATE') { activate(msg.mode || 'inspect'); reply({ active: true }); return false; }
+    if (msg.type === 'PL_ACTIVATE') { activate(msg.mode); reply({ active: true }); return false; }
     if (msg.type === 'PL_HOSTS_GRANTED') {
       if (window.PLExport) window.PLExport.forget();
       if (S.panelOpen) renderSidePanel();
@@ -3641,8 +4508,9 @@
 
   function dispose() {
     deactivate();
+    figmaSizes?.disconnect();
     try { chrome.runtime.onMessage.removeListener(onMsg); } catch (_) {}
-    [bmOverlay, distOverlay, rulers, lgOverlay, panel, toolbar, colorMenu, lgPop, figmaBar, figSizePop, figMorePop, figmaTray, progressHud, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl].forEach(n => n.remove());
+    [bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl].forEach(n => n.remove());
     document.removeEventListener(DISPOSE_EVENT, dispose);
     clearInterval(orphanTimer);
   }

@@ -13,6 +13,6 @@ Companion Figma Plugin built strictly on the official Figma Plugin API. Converts
 - **URL / Local:** Capture `http://localhost:PORT` or public URLs directly into Figma (default `1920×1080`) using the optional local bridge (`node bridge/server.js`).
 
 ## Usage
-1. Activate PixelLens in Chrome (`Alt+R`) and press **`F`** to open the Figma bar.
+1. Open the PixelLens capture dock in Chrome (`Alt+R`).
 2. Open **`⋯`** and choose **Copy Auto-Layout JSON**, **Download `.pixellens.json`**, or **Push to Figma Plugin**.
 3. Paste/load into this plugin inside Figma and click **Import to Figma**.

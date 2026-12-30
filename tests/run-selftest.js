@@ -105,6 +105,27 @@ const freePort = () => new Promise(resolve => {
       if (!out && attempt < 2) await sleep(900);
     }
     if (!out) throw new Error('no self-test result after retries');
+    if (!out.failed) {
+      for (const width of [320, 390, 480, 768, 1440]) {
+        // Resize after the functional checks so their desktop fixture coordinates are stable.
+        const resize = await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+        if (resize.error) throw new Error(JSON.stringify(resize.error));
+        const r = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => {
+          const dock = document.querySelector('#pl-figma-bar');
+          const tools = dock.querySelector('#pl-fig-tools');
+          if (tools.getAttribute('aria-expanded') === 'false') tools.click();
+          const bounds = dock.getBoundingClientRect();
+          const buttons = [...dock.querySelectorAll('button')].filter(b => b.getClientRects().length);
+          return Math.round(innerWidth) === ${width} && bounds.left >= 0 && bounds.right <= innerWidth && buttons.length > 8 && buttons.every(b => {
+            const rect = b.getBoundingClientRect();
+            return rect.left >= bounds.left && rect.right <= bounds.right;
+          });
+        })()` });
+        const ok = r.result?.result?.value === true;
+        out.results.push({ name: `dock_fits_${width}px`, ok, detail: 'All expanded dock controls fit in the viewport' });
+        if (ok) out.passed++; else out.failed++;
+      }
+    }
     console.log(JSON.stringify(out, null, 2));
     process.exitCode = out.failed ? 1 : 0;
     ws.close();

@@ -100,17 +100,35 @@
   const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
 
   function parseAlpha(str) {
-    const mSlash = str.match(/\/\s*([\d.]+)(%?)\s*\)\s*$/);
+    const mSlash = str.match(/\/\s*(\d*\.?\d+)(%?)\s*\)\s*$/);
     if (mSlash) return mSlash[2] ? parseFloat(mSlash[1]) / 100 : parseFloat(mSlash[1]);
-    const mComma = str.match(/^(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,\s*([\d.]+)(%?)\s*\)\s*$/i);
+    const mComma = str.match(/^(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,\s*(\d*\.?\d+)(%?)\s*\)\s*$/i);
     if (mComma) return mComma[2] ? parseFloat(mComma[1]) / 100 : parseFloat(mComma[1]);
     return 1;
+  }
+
+  function canvasSampleColor(cssColor) {
+    if (!probeCtx) return null;
+    try {
+      probeCtx.clearRect(0, 0, 1, 1);
+      probeCtx.fillStyle = '#010203';
+      probeCtx.fillStyle = cssColor;
+      const f1 = probeCtx.fillStyle;
+      probeCtx.fillStyle = '#fefdfc';
+      probeCtx.fillStyle = cssColor;
+      const f2 = probeCtx.fillStyle;
+      if (f1 !== f2) return null; // Rejected silently by Canvas
+      probeCtx.fillRect(0, 0, 1, 1);
+      return probeCtx.getImageData(0, 0, 1, 1).data;
+    } catch (_) {
+      return null;
+    }
   }
 
   function parseColor(raw) {
     if (!raw) return null;
     const key = String(raw).trim();
-    if (!key || key === 'transparent' || key === 'none') return null;
+    if (!key || key === 'transparent' || key === 'none' || /\bvar\s*\(/i.test(key)) return null;
     if (colorCache.has(key)) return colorCache.get(key);
     if (colorCache.size > 1000) colorCache.clear();
 
@@ -131,7 +149,7 @@
         }
       }
     } else {
-      const mRgb = key.match(/^rgba?\(\s*([\d.]+)(%?)\s*[,\s]\s*([\d.]+)(%?)\s*[,\s]\s*([\d.]+)(%?)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/i);
+      const mRgb = key.match(/^rgba?\(\s*([\d.]+)(%?)\s*[,\s]\s*([\d.]+)(%?)\s*[,\s]\s*([\d.]+)(%?)(?:\s*[,/]\s*(\d*\.?\d+)(%?))?\s*\)$/i);
       if (mRgb) {
         const r = mRgb[2] ? parseFloat(mRgb[1]) * 2.55 : parseFloat(mRgb[1]);
         const g = mRgb[4] ? parseFloat(mRgb[3]) * 2.55 : parseFloat(mRgb[3]);
@@ -146,18 +164,20 @@
           };
         }
       } else if (window.CSS && CSS.supports && CSS.supports('color', key) && probeCtx) {
-        try {
-          probeCtx.clearRect(0, 0, 1, 1);
-          probeCtx.fillStyle = '#010203';
-          probeCtx.fillStyle = key;
-          const a = parseAlpha(key);
-          probeCtx.fillRect(0, 0, 1, 1);
-          const d = probeCtx.getImageData(0, 0, 1, 1).data;
-          const effA = d[3] < 255 ? d[3] / 255 : a;
+        const d = canvasSampleColor(key);
+        if (d) {
+          const parsedA = parseAlpha(key);
+          const effA = d[3] < 255 ? Math.min(1, parsedA < 0.999 ? parsedA : d[3] / 255) : parsedA;
           if (effA > 0.002) {
-            res = { r: d[0], g: d[1], b: d[2], a: Math.round(clamp(effA, 0, 1) * 1000) / 1000 };
+            let r = d[0], g = d[1], b = d[2];
+            // Avoid 8-bit premultiplied-alpha RGB drift on translucent CSS Color 4 values (e.g. lab(100% 0 0 / 0.1))
+            if (effA < 0.996 && CSS.supports('color', `rgb(from ${key} r g b / 1)`)) {
+              const op = canvasSampleColor(`rgb(from ${key} r g b / 1)`);
+              if (op && op[3] === 255) { r = op[0]; g = op[1]; b = op[2]; }
+            }
+            res = { r, g, b, a: Math.round(clamp(effA, 0, 1) * 1000) / 1000 };
           }
-        } catch (_) {}
+        }
       }
     }
 
@@ -240,17 +260,19 @@
     return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
   }
 
-  function effectiveBackdrop(el) {
+  function effectiveBackdropInfo(el) {
     const layers = [];
     let cur = el;
+    let sourceEl = null;
     for (let i = 0; i < 60 && cur && cur.nodeType === 1; i++) {
       const cs = getComputedStyle(cur);
       if (cs.backgroundImage && cs.backgroundImage !== 'none' && /gradient|url\(/.test(cs.backgroundImage)) {
-        return null;
+        return { color: null, el: cur, bgImage: cs.backgroundImage, layers };
       }
       const c = parseColor(cs.backgroundColor);
       if (c) {
-        layers.push(c);
+        if (!sourceEl) sourceEl = cur;
+        layers.push({ c, el: cur });
         if (c.a >= 0.996) break;
       }
       cur = cur.parentElement;
@@ -261,9 +283,13 @@
       refFg && luminance(refFg) > 0.65;
     let acc = isDarkScheme ? { r: 18, g: 18, b: 18, a: 1 } : { r: 255, g: 255, b: 255, a: 1 };
     for (let i = layers.length - 1; i >= 0; i--) {
-      acc = blendOver(layers[i], acc, layers[i].a);
+      acc = blendOver(layers[i].c, acc, layers[i].c.a);
     }
-    return acc;
+    return { color: acc, el: sourceEl, bgImage: null, layers };
+  }
+
+  function effectiveBackdrop(el) {
+    return effectiveBackdropInfo(el).color;
   }
 
   function wcagBadge(ratio, isLarge = false) {
@@ -276,12 +302,18 @@
   function textContrast(el) {
     const cs = getComputedStyle(el);
     const fg = parseColor(cs.color);
-    const bg = effectiveBackdrop(el);
+    const info = effectiveBackdropInfo(el);
+    const bg = info.color;
     if (!fg || !bg) return null;
+    // Only apply opacity from el up to (not including/past) the element that paints its own opaque bg,
+    // because an ancestor opacity fades BOTH fg and bg together as one composited layer.
     let op = 1;
     let cur = el;
+    const stopEl = info.el;
     for (let i = 0; i < 12 && cur && cur.nodeType === 1; i++) {
+      if (stopEl && cur === stopEl && stopEl !== el) break;
       op *= parseFloat(getComputedStyle(cur).opacity) || 1;
+      if (stopEl && cur === stopEl) break;
       cur = cur.parentElement;
     }
     const blended = blendOver(fg, bg, fg.a * op);
@@ -868,13 +900,81 @@
     return families[0]?.trim().replace(/^['"]|['"]$/g, '') || 'sans-serif';
   }
 
+  function formatUnit(px, unit = 'px', rootPx = 16, basePx = 0) {
+    const v = Number(px) || 0;
+    if (unit === 'rem') return `${+(v / Math.max(1, rootPx || 16)).toFixed(3)}rem`;
+    if (unit === '%' && basePx > 0) return `${+(v / basePx * 100).toFixed(1)}%`;
+    return `${Math.round(v)}px`;
+  }
+
+  function isOffGrid(px, step = 4) {
+    const v = Math.abs(Math.round(Number(px) || 0));
+    if (v <= 1) return false;
+    return v % step !== 0;
+  }
+
+  const SYSTEM_FONT_NAMES = new Set(['-apple-system', 'blinkmacsystemfont', 'system-ui', 'ui-sans-serif', 'ui-serif', 'ui-monospace', 'ui-rounded']);
+  const GENERIC_FONT_NAMES = new Set(['sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'math', 'emoji', 'fangsong']);
+
+  function detectWebFontSource(name, doc = document) {
+    const low = String(name || '').toLowerCase();
+    try {
+      for (const ln of doc.querySelectorAll('link[rel="stylesheet"][href]')) {
+        const href = String(ln.href || '');
+        if (/fonts\.(googleapis|bunny)\.(com|net)/i.test(href)) {
+          const dec = decodeURIComponent(href).toLowerCase().replace(/\+/g, ' ');
+          if (dec.includes(low)) return /bunny/i.test(href) ? 'Bunny Fonts' : 'Google Fonts';
+        }
+      }
+      if (/^__.+_[a-f0-9]{5,}$/i.test(name)) return 'next/font';
+      if (doc.querySelector('link[href*="use.typekit.net"], script[src*="use.typekit.net"]')) return 'Adobe Fonts';
+    } catch (_) {}
+    return 'Web font';
+  }
+
+  function cleanFontLabel(name) {
+    const m = String(name || '').match(/^__(.+?)(?:_Fallback)?_[a-f0-9]{5,}$/i);
+    return (m ? m[1].replace(/_/g, ' ') : String(name || '')).replace(/^['"]|['"]$/g, '').trim();
+  }
+
+  function resolveFontStack(el) {
+    if (!el || el.nodeType !== 1) return { family: 'sans-serif', source: 'Browser default', usedIndex: -1, stack: [] };
+    const cs = getComputedStyle(el);
+    const rawList = (String(cs.fontFamily || '').match(/"[^"]*"|'[^']*'|[^,]+/g) || []).map(s => s.trim().replace(/^['"]+|['"]+$/g, '').trim()).filter(Boolean);
+    const loadedSet = new Set();
+    try {
+      if (el.ownerDocument && el.ownerDocument.fonts) {
+        for (const ff of el.ownerDocument.fonts) {
+          if (ff.status === 'loaded') loadedSet.add(String(ff.family || '').replace(/^['"]|['"]$/g, '').trim().toLowerCase());
+        }
+      }
+    } catch (_) {}
+    const usedName = estimateFontFamily(cs, (el.innerText || el.textContent || '').trim().slice(0, 24) || 'Hamburgefonstiv');
+    const usedLow = usedName.toLowerCase();
+    let usedIndex = rawList.findIndex(n => n.toLowerCase() === usedLow);
+    if (usedIndex < 0 && loadedSet.size) usedIndex = rawList.findIndex(n => loadedSet.has(n.toLowerCase()));
+    if (usedIndex < 0 && rawList.length) usedIndex = 0;
+
+    const stack = rawList.map((raw, i) => {
+      const clean = cleanFontLabel(raw);
+      return { name: clean, raw, state: i < usedIndex ? 'missing' : (i === usedIndex ? 'used' : 'fallback') };
+    });
+    const activeRaw = rawList[usedIndex] || usedName;
+    const activeLow = activeRaw.toLowerCase();
+    let source = 'Installed font';
+    if (SYSTEM_FONT_NAMES.has(activeLow)) source = 'System UI';
+    else if (GENERIC_FONT_NAMES.has(activeLow)) source = 'Generic fallback';
+    else if (loadedSet.has(activeLow) || /^__.+_[a-f0-9]{5,}$/i.test(activeRaw)) source = detectWebFontSource(activeRaw, el.ownerDocument || document);
+    return { family: cleanFontLabel(activeRaw) || usedName, source, usedIndex, stack };
+  }
+
   window.PLUtils = {
-    cssImageUrls, collectPageAssets, estimateFontFamily,
+    cssImageUrls, collectPageAssets, estimateFontFamily, resolveFontStack, formatUnit, isOffGrid,
     measureRectGaps,
     sendMsg, escHtml, escAttr, round1, clamp, sleep,
     isOwnUi, isTypingTarget, keyIs, selectorOf, deepElementsFromPoint,
     parseColor, toHex, rgbToHsl, formatColor, luminance, blendOver,
-    contrastRatio, effectiveBackdrop, wcagBadge, textContrast, colorName,
+    contrastRatio, effectiveBackdrop, effectiveBackdropInfo, wcagBadge, textContrast, colorName,
     copyText, copyHtml, buildZip, saveBlob, crc32Blob, encodeCanvasPng, findSeamRow, realFileName,
     extractPalette, paletteToCode
   };

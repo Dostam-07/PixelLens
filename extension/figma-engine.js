@@ -410,6 +410,74 @@
     try { return new URL(m[1] || m[2] || m[3], location.href).href; } catch (_) { return null; }
   }
 
+  function evalBgDim(tok, containerSize, layerSize) {
+    if (!tok) return 0;
+    const s = String(tok).trim().toLowerCase();
+    if (s === 'left' || s === 'top') return 0;
+    if (s === 'right' || s === 'bottom') return containerSize - layerSize;
+    if (s === 'center') return (containerSize - layerSize) / 2;
+    const calcM = s.match(/^calc\(\s*([+-]?[\d.]+%?)\s*([+-])\s*([+-]?[\d.]+px)\s*\)$/);
+    if (calcM) {
+      const base = calcM[1].endsWith('%') ? (parseFloat(calcM[1]) / 100) * (containerSize - layerSize) : parseFloat(calcM[1]);
+      const delta = parseFloat(calcM[3]) || 0;
+      return calcM[2] === '-' ? base - delta : base + delta;
+    }
+    if (s.endsWith('%')) return (parseFloat(s) / 100) * (containerSize - layerSize);
+    if (s.endsWith('px')) return parseFloat(s);
+    return 0;
+  }
+
+  function parseBgPositionPair(rawPos) {
+    const t = String(rawPos || '0% 0%').trim();
+    const toks = [];
+    let cur = '', depth = 0;
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i];
+      if (ch === '(') depth++;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      if (/\s/.test(ch) && depth === 0) {
+        if (cur) { toks.push(cur); cur = ''; }
+      } else cur += ch;
+    }
+    if (cur) toks.push(cur);
+    // Normalize 4-value syntax (e.g. right 24px top 12px) or 2-value syntax
+    if (toks.length === 4) {
+      const sideX = toks[0] === 'right' ? `calc(100% - ${toks[1]})` : (toks[0] === 'left' ? toks[1] : toks[0]);
+      const sideY = toks[2] === 'bottom' ? `calc(100% - ${toks[3]})` : (toks[2] === 'top' ? toks[3] : toks[2]);
+      return [sideX, sideY];
+    }
+    return [toks[0] || '0%', toks[1] || '50%'];
+  }
+
+  function extractBgLayers(cs) {
+    const rawImg = cs.backgroundImage;
+    if (!rawImg || rawImg === 'none') return [];
+    const imgs = splitTop(rawImg);
+    const sizes = splitTop(cs.backgroundSize || 'auto');
+    const positions = splitTop(cs.backgroundPosition || '0% 0%');
+    const out = [];
+    for (let i = 0; i < imgs.length; i++) {
+      const u = extractBgUrl(imgs[i]);
+      if (!u) continue;
+      out.push({
+        url: u,
+        size: (sizes[i % sizes.length] || 'auto').trim(),
+        position: (positions[i % positions.length] || '0% 0%').trim()
+      });
+    }
+    return out.reverse(); // CSS paints first layer on top, last layer underneath
+  }
+
+  async function measureDataUrlSize(dataUrl) {
+    try {
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
+      return { nw: img.naturalWidth || 0, nh: img.naturalHeight || 0 };
+    } catch (_) {
+      return { nw: 0, nh: 0 };
+    }
+  }
+
   function gradientSvgDef(grad, id) {
     if (!grad) return null;
     const stops = grad.stops.map(s => {
@@ -457,25 +525,28 @@
     return `<filter id="${id}" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="${ds.x}" dy="${ds.y}" stdDeviation="${(ds.radius / 2).toFixed(1)}" flood-color="${hex}" flood-opacity="${ds.color.a.toFixed(2)}"/></filter>`;
   }
 
-  // Normalize non-standard image MIME types (e.g. application/octet-stream, WebP, AVIF)
-  // into crisp PNG (alpha) or JPEG (opaque) so Figma's SVG importer never drops images/sections.
+  // Normalize non-standard image MIME types (SVG data URLs, application/octet-stream, WebP, AVIF)
+  // into crisp PNG (alpha) or JPEG (opaque) so Figma's SVG importer NEVER drops embedded images!
   async function normalizeDataUrlForSvg(dataUrl) {
     if (!dataUrl || typeof dataUrl !== 'string') return dataUrl;
     if (/^data:image\/(?:png|jpeg|jpg|gif);/i.test(dataUrl)) return dataUrl;
-    if (/^data:image\/svg\+xml;/i.test(dataUrl)) return dataUrl;
     if (typeof Image === 'undefined' || typeof document === 'undefined') return dataUrl;
     try {
+      const isSvg = /^data:image\/svg\+xml;/i.test(dataUrl);
       const img = new Image();
       await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = dataUrl; });
       const nw = img.naturalWidth || 0, nh = img.naturalHeight || 0;
       if (nw < 1 || nh < 1) return dataUrl;
-      const maxW = 1440;
-      const s = Math.min(1, maxW / nw);
+      const maxW = 1920;
+      // Rasterize tiny SVGs (icons/logos) at 2x-4x so they stay razor-sharp inside Figma
+      const up = isSvg && nw < 400 ? Math.min(4, Math.max(2, Math.ceil(400 / Math.max(nw, nh)))) : 1;
+      const s = Math.min(up, maxW / nw);
       const c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(nw * s));
       c.height = Math.max(1, Math.round(nh * s));
       const ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(img, 0, 0, c.width, c.height);
+      if (isSvg) return c.toDataURL('image/png');
       let hasAlpha = false;
       try {
         const probeW = Math.min(64, c.width), probeH = Math.min(64, c.height);
@@ -870,6 +941,7 @@
     };
     const restores = [];
     const addedClasses = [];
+    const saveStyle = (el, prop) => restores.push([el, prop, el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
     const isFull = root === document.body || root === document.documentElement;
     const origY = window.scrollY;
 
@@ -893,6 +965,36 @@
       document.documentElement.scrollHeight <= window.innerHeight + 40 &&
       (getComputedStyle(document.documentElement).overflowY === 'hidden' || getComputedStyle(document.body).overflowY === 'hidden')
     );
+    let expandedInnerScroller = false;
+    if (isFull && isLockedShell) {
+      // Unroll dominant inner scroll container (PWAs, Electron apps, Slack, Notion, dashboards)
+      let best = null, bestExtra = 0;
+      const scan = root.getElementsByTagName('*');
+      for (let i = 0; i < Math.min(scan.length, 4000); i++) {
+        const el = scan[i];
+        if (U.isOwnUi(el) || el === document.body || el === document.documentElement) continue;
+        const cs = getComputedStyle(el);
+        if (!/(auto|scroll)/.test(cs.overflowY)) continue;
+        const extra = el.scrollHeight - el.clientHeight;
+        if (extra < 60 || el.clientWidth < window.innerWidth * 0.4 || el.clientHeight < window.innerHeight * 0.3) continue;
+        if (extra > bestExtra) { best = el; bestExtra = extra; }
+      }
+      if (best) {
+        expandedInnerScroller = true;
+        emitProg(18, 'Expanding scrollable app pane…');
+        let cur = best;
+        for (let k = 0; k < 20 && cur && cur.nodeType === 1; k++) {
+          saveStyle(cur, 'height'); saveStyle(cur, 'max-height'); saveStyle(cur, 'overflow'); saveStyle(cur, 'overflow-y');
+          cur.style.setProperty('height', 'auto', 'important');
+          cur.style.setProperty('max-height', 'none', 'important');
+          cur.style.setProperty('overflow-y', 'visible', 'important');
+          if (cur === document.documentElement) break;
+          cur = cur.parentElement;
+        }
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await waitForImages(root, 2000);
+      }
+    }
     if (isFull && !isLockedShell) {
       const step = Math.max(400, Math.round(window.innerHeight * 0.85));
       const maxY = Math.min(document.documentElement.scrollHeight, 18000);
@@ -939,7 +1041,6 @@
     // Collapse scroll-pinned animation spacer runways (GSAP ScrollTrigger .pin-spacer,
     // ScrollMagic .scrollmagic-pin-spacer, and empty sticky scrollytelling tracks) so static
     // captures never leave giant blank vertical holes where scroll animations used to scrub.
-    const saveStyle = (el, prop) => restores.push([el, prop, el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
     try {
       for (const sp of root.querySelectorAll('.pin-spacer, .scrollmagic-pin-spacer, [class*="pin-spacer"]')) {
         if (U.isOwnUi(sp)) continue;
@@ -1007,16 +1108,22 @@
         const docTop = r.top + window.scrollY;
         if (!hasRevealClass && docTop < window.innerHeight * 0.75) continue;
         const hasContent = el.textContent.trim().length > 0 || el.querySelector('img,video,svg,iframe,canvas');
-        if (hasContent && (hasRevealClass || (r.width >= 40 && r.height >= 20))) {
-          saveStyle(el, 'opacity'); saveStyle(el, 'transform'); saveStyle(el, 'visibility');
-          el.style.setProperty('opacity', '1', 'important');
-          el.style.setProperty('visibility', 'visible', 'important');
-          if (/translate|matrix/.test(cs.transform)) el.style.setProperty('transform', 'none', 'important');
+        if (hasRevealClass || (r.width >= 40 && r.height >= 20)) {
+          // Never force-reveal a giant dark modal/scrim backdrop with no real content
+          const bgC = U.parseColor(cs.backgroundColor);
+          const isDarkScrim = r.width >= window.innerWidth * 0.65 && r.height >= window.innerHeight * 0.55 && bgC && bgC.r < 40 && bgC.g < 40 && bgC.b < 40 && bgC.a >= 0.25 && el.textContent.trim().length < 24;
+          if (isDarkScrim) continue;
+          if (hasContent) {
+            saveStyle(el, 'opacity'); saveStyle(el, 'transform'); saveStyle(el, 'visibility');
+            el.style.setProperty('opacity', '1', 'important');
+            el.style.setProperty('visibility', 'visible', 'important');
+            if (/translate|matrix/.test(cs.transform)) el.style.setProperty('transform', 'none', 'important');
+          }
         }
       }
     }
 
-    if (isFull && !isLockedShell) window.scrollTo({ top: 0, behavior: 'instant' });
+    if (isFull && (!isLockedShell || expandedInnerScroller)) window.scrollTo({ top: 0, behavior: 'instant' });
     emitProg(35, 'Resolving icons & pseudo-elements…');
     await new Promise(r => requestAnimationFrame(r));
     const restorePseudos = materializePseudos(root);
@@ -1033,7 +1140,7 @@
         else el.style.removeProperty(prop);
       }
       if (freezeStyle) freezeStyle.remove();
-      if (isFull && !isLockedShell) window.scrollTo({ top: origY, behavior: 'instant' });
+      if (isFull && (!isLockedShell || expandedInnerScroller)) window.scrollTo({ top: origY, behavior: 'instant' });
     };
   }
 
@@ -1296,13 +1403,31 @@
       const ox = isFullRootEl ? 0 : rootRect.left;
       const oy = isFullRootEl ? 0 : rootRect.top;
       const width = Math.max(1, Math.round(isFullRootEl ? Math.max(rootRect.width, window.innerWidth) : rootRect.width));
+      const rootFooterBottom = (() => {
+        if (!isFullRootEl) return 0;
+        let maxB = 0;
+        const nodes = root.querySelectorAll('footer, section, main, [class*="footer" i]');
+        for (const n of nodes) {
+          if (U.isOwnUi(n)) continue;
+          const r = n.getBoundingClientRect();
+          if (r.height > 10) maxB = Math.max(maxB, r.bottom + window.scrollY);
+        }
+        return maxB;
+      })();
       const height = Math.max(1, Math.round(
         isFullRootEl
-          ? (docOverflowHidden ? Math.max(rootRect.height, window.innerHeight) : Math.max(rootRect.height, document.documentElement.scrollHeight, window.innerHeight))
+          ? (docOverflowHidden ? Math.max(rootRect.height, window.innerHeight) : Math.max(rootRect.height, document.documentElement.scrollHeight, document.body.scrollHeight, rootFooterBottom, window.innerHeight))
           : rootRect.height
       ));
 
       const defs = [];
+      const usedSvgIds = new Map();
+      const uniqSvgId = raw => {
+        const base = sanitizeSvgId(raw);
+        const n = (usedSvgIds.get(base) || 0) + 1;
+        usedSvgIds.set(base, n);
+        return n === 1 ? base : `${base}-${n}`;
+      };
       const layers = [];
       const imgCache = new Map();
       const missingOrigins = new Set();
@@ -1380,7 +1505,7 @@
 
         const bg = U.parseColor(cs.backgroundColor);
         const grad = parseGradient(cs.backgroundImage);
-        const bgUrl = extractBgUrl(cs.backgroundImage);
+        const bgLayers = extractBgLayers(cs);
         const effects = parseEffectsList(cs);
         const filtDef = dropShadowSvgDef(effects, `pl-sh-${idNum}`);
         // Per-side border handling: NEVER draw a full 4-sided box for border-top/border-bottom dividers!
@@ -1413,7 +1538,12 @@
           clipAttr = ` clip-path="url(#pl-cp-${idNum})"`;
         }
 
-        if ((bg || grad || uniformBorder) && rw > 0.5 && rh > 0.5) {
+        const isEmptyViewportDarkScrim = (cs.position === 'fixed' || cs.position === 'absolute') &&
+          bg && bg.r < 45 && bg.g < 45 && bg.b < 45 && bg.a >= 0.12 && bg.a <= 0.92 &&
+          w >= window.innerWidth * 0.8 && h >= window.innerHeight * 0.6 &&
+          !el.querySelector('img,svg,video,canvas,input,textarea,select,button') &&
+          (el.textContent || '').trim().length < 24;
+        if (!isEmptyViewportDarkScrim && (bg || grad || uniformBorder) && rw > 0.5 && rh > 0.5) {
           let fill = 'none', fOp = '';
           if (grad) {
             defs.push(gradientSvgDef(grad, `pl-gr-${idNum}`));
@@ -1446,13 +1576,37 @@
           if (cLeft && x >= activeClip.x0 - bLeft && x <= activeClip.x1 + bLeft) emitSide(x + bLeft / 2, y, x + bLeft / 2, y + h, bLeft, cLeft);
         }
 
-        if (bgUrl) {
-          const dataUrl = await urlToDataUrl(bgUrl, imgCache);
-          if (dataUrl) {
-            const par = cs.backgroundSize === 'contain' ? 'xMidYMid meet' : 'xMidYMid slice';
-            const cropped = await cropDataUrlToClip(dataUrl, x, y, w, h, activeClip.x0, activeClip.y0, activeClip.x1, activeClip.y1, par);
-            if (cropped) {
-              out.push(`  <image x="${cropped.x}" y="${cropped.y}" width="${cropped.w}" height="${cropped.h}" href="${escXml(cropped.dataUrl)}" preserveAspectRatio="none"${clipAttr}/>`);
+        if (bgLayers.length) {
+          let bgClipAdded = false;
+          for (const layer of bgLayers) {
+            const dataUrl = await urlToDataUrl(layer.url, imgCache);
+            if (!dataUrl) continue;
+            const szLow = layer.size.toLowerCase();
+            if (szLow === 'cover' || szLow === 'contain') {
+              const par = szLow === 'contain' ? 'xMidYMid meet' : 'xMidYMid slice';
+              const cropped = await cropDataUrlToClip(dataUrl, x, y, w, h, activeClip.x0, activeClip.y0, activeClip.x1, activeClip.y1, par);
+              if (cropped) out.push(`  <image x="${cropped.x}" y="${cropped.y}" width="${cropped.w}" height="${cropped.h}" href="${escXml(cropped.dataUrl)}" preserveAspectRatio="none"${clipAttr}/>`);
+            } else {
+              const { nw, nh } = await measureDataUrlSize(dataUrl);
+              const aspect = (nw > 0 && nh > 0) ? (nw / nh) : 1;
+              const [swTok, shTok] = layer.size.split(/\s+/);
+              let lw = 0, lh = 0;
+              if (!swTok || swTok === 'auto') lw = 0;
+              else if (swTok.endsWith('%')) lw = (parseFloat(swTok) / 100) * w;
+              else lw = parseFloat(swTok) || 0;
+              if (!shTok || shTok === 'auto') lh = 0;
+              else if (shTok.endsWith('%')) lh = (parseFloat(shTok) / 100) * h;
+              else lh = parseFloat(shTok) || 0;
+              if (lw > 0 && lh === 0) lh = lw / aspect;
+              else if (lh > 0 && lw === 0) lw = lh * aspect;
+              else if (lw === 0 && lh === 0) { lw = nw || w; lh = nh || h; }
+              const [pxTok, pyTok] = parseBgPositionPair(layer.position);
+              const lx = x + evalBgDim(pxTok, w, lw);
+              const ly = y + evalBgDim(pyTok, h, lh);
+              if (lx + lw < activeClip.x0 || lx > activeClip.x1 || ly + lh < activeClip.y0 || ly > activeClip.y1) continue;
+              const layerClip = clipAttr || ` clip-path="url(#pl-bgc-${idNum})"`;
+              if (!clipAttr && !bgClipAdded) { defs.push(`<clipPath id="pl-bgc-${idNum}"><rect x="${cx}" y="${cy}" width="${rw}" height="${rh}"${rx}/></clipPath>`); bgClipAdded = true; }
+              out.push(`  <image x="${U.round1(lx)}" y="${U.round1(ly)}" width="${U.round1(lw)}" height="${U.round1(lh)}" href="${escXml(dataUrl)}" preserveAspectRatio="xMidYMid meet"${layerClip}/>`);
             }
           }
         }
@@ -1469,7 +1623,7 @@
             svgClip += ` clip-path="url(#pl-sc-${idNum})"`;
           }
           out.push(`  <svg x="${cx}" y="${cy}" width="${rw}" height="${rh}" viewBox="${escXml(vb)}" preserveAspectRatio="xMidYMid slice"${opAttr}>${inner}</svg>`);
-          return `<g id="${escXml(sanitizeSvgId(nameOf(el)))}"${svgClip}>\n${out.join('\n')}\n</g>`;
+          return `<g id="${escXml(uniqSvgId(nameOf(el)))}"${svgClip}>\n${out.join('\n')}\n</g>`;
         }
 
         if (el.tagName === 'IFRAME') {
@@ -1495,7 +1649,7 @@
             out.push(`  <rect x="${cx}" y="${cy}" width="${rw}" height="${rh}"${rx} fill="#F3F4F6" stroke="#D1D5DB" stroke-width="1"/>`);
             out.push(`  <text x="${U.round1(cx + rw / 2)}" y="${U.round1(cy + rh / 2)}" text-anchor="middle" font-family="Inter" font-size="14" font-weight="500" fill="#4B5563">${escXml(host)}</text>`);
           }
-          return `<g id="${escXml(sanitizeSvgId(`EMBED-${nameOf(el)}`))}"${opAttr}>\n${out.join('\n')}\n</g>`;
+          return `<g id="${escXml(uniqSvgId(`EMBED-${nameOf(el)}`))}"${opAttr}>\n${out.join('\n')}\n</g>`;
         }
 
         if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') {
@@ -1526,7 +1680,7 @@
               out.push(`  <text x="${U.round1(x + pl)}" y="${ty}" font-family="${escXml(spec.family)}" font-size="${U.round1(nSize)}" font-weight="${spec.weight}" fill="${U.toHex(fg, false)}">${escXml(txt.trim().slice(0, 140))}</text>`);
             }
           }
-          return out.length ? `<g id="${escXml(sanitizeSvgId(nameOf(el)))}"${opAttr}${clipAttr}>\n${out.join('\n')}\n</g>` : '';
+          return out.length ? `<g id="${escXml(uniqSvgId(nameOf(el)))}"${opAttr}${clipAttr}>\n${out.join('\n')}\n</g>` : '';
         }
 
         if (el.tagName === 'IMG' || el.tagName === 'VIDEO' || el.tagName === 'CANVAS') {
@@ -1565,7 +1719,7 @@
             out.push(`  <g id="video-badge"><rect x="${bx}" y="${by}" width="26" height="18" rx="9" fill="#000000" fill-opacity="0.62"/><polygon points="${U.round1(bx + 10)},${U.round1(by + 5)} ${U.round1(bx + 10)},${U.round1(by + 13)} ${U.round1(bx + 18)},${U.round1(by + 9)}" fill="#FFFFFF"/></g>`);
           }
           const layerLabel = isVid ? `VIDEO-${U.realFileName(videoSrc || 'video.mp4', 'video.mp4')}` : nameOf(el);
-          return `<g id="${escXml(sanitizeSvgId(layerLabel))}"${opAttr}>\n${out.join('\n')}\n</g>`;
+          return `<g id="${escXml(uniqSvgId(layerLabel))}"${opAttr}>\n${out.join('\n')}\n</g>`;
         }
 
         const isRtl = cs.direction === 'rtl';
@@ -1647,7 +1801,7 @@
             }
           };
           walkText(el);
-          return out.length ? `<g id="${escXml(sanitizeSvgId(nameOf(el)))}"${opAttr}${clipAttr}>\n${out.join('\n')}\n</g>` : '';
+          return out.length ? `<g id="${escXml(uniqSvgId(nameOf(el)))}"${opAttr}${clipAttr}>\n${out.join('\n')}\n</g>` : '';
         }
 
         for (const ch of sortNodesByPaintOrder(getRenderChildNodes(el), cs)) {
@@ -1660,7 +1814,7 @@
         }
 
         if (!out.length) return '';
-        return `<g id="${escXml(sanitizeSvgId(nameOf(el)))}"${opAttr}${clipAttr}>\n${out.join('\n')}\n</g>`;
+        return `<g id="${escXml(uniqSvgId(nameOf(el)))}"${opAttr}${clipAttr}>\n${out.join('\n')}\n</g>`;
       }
 
       const rootClip = isFullRootEl ? { left: 0, top: 0, right: width, bottom: height, width, height } : null;

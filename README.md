@@ -280,5 +280,4 @@ Issues and pull requests are welcome!
 <<<<<<< HEAD
 Released under the [MIT License](LICENSE).
 =======
-Released under the [MIT License](LICENSE).#
->>>>>>> c91b8eae66c8b83ca976879ef905f945b770643d
+Released under the [MIT License](LICENSE).

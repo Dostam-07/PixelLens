@@ -105,6 +105,25 @@
     return txt;
   }
 
+  // Resolve computed border-radius corners to pixels. Percentage radii like
+  // border-radius:50% (circles) arrive as raw floats that Figma clamps to
+  // rounded rectangles; convert them against the element's own box.
+  function resolveCornerRadii(cs, w, h) {
+    const px = (val, span) => {
+      const v = String(val || '').trim().split(/\s+/)[0] || '';
+      if (!v) return 0;
+      if (v.endsWith('%')) return (parseFloat(v) / 100) * span;
+      return parseFloat(v) || 0;
+    };
+    const span = Math.min(w, h);
+    return [
+      px(cs.borderTopLeftRadius, span),
+      px(cs.borderTopRightRadius, span),
+      px(cs.borderBottomRightRadius, span),
+      px(cs.borderBottomLeftRadius, span)
+    ];
+  }
+
   // Clean-room live canvas font metric matcher: compares rendered width of actual font vs mapped Figma font
   // Adjusts letterSpacing (Latin, clamped ±5%) or fontSize scale (Arabic/cursive, [0.90, 1.04]) without breaking joins
   const fontMetricCache = new Map();
@@ -1002,10 +1021,10 @@
       let stepIdx = 0;
       for (let y = 0; y <= maxY; y += step) {
         stepIdx++;
-        emitProg(8 + (stepIdx / totalSteps) * 18, `Checking scroll animations (${Math.round((stepIdx / totalSteps) * 100)}%)…`);
+        emitProg(8 + (stepIdx / totalSteps) * 20, `Scanning page ${y} / ${maxY}px…`);
         window.scrollTo({ top: y, behavior: 'instant' });
         await new Promise(r => requestAnimationFrame(r));
-        await U.sleep(60);
+        await U.sleep(70);
       }
       window.scrollTo({ top: 0, behavior: 'instant' });
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -1286,6 +1305,59 @@
     };
     return intersectRect(prevClip, box);
   }
+  function inlineComputedSvgStyles(liveSvg, clonedSvg) {
+    const SHAPE_TAGS = new Set(['svg', 'path', 'circle', 'ellipse', 'rect', 'polygon', 'polyline', 'line', 'text', 'tspan', 'g']);
+    const paintToSvg = raw => {
+      if (!raw || raw === 'none') return { color: 'none', opacity: null };
+      if (/^url\(/i.test(raw)) return { color: raw, opacity: null };
+      const c = U.parseColor(raw);
+      if (!c) return { color: null, opacity: null };
+      return { color: U.toHex(c, false), opacity: c.a < 0.996 ? c.a : null };
+    };
+    const walkPair = (src, dst) => {
+      if (!src || !dst || src.nodeType !== 1 || dst.nodeType !== 1) return;
+      const tag = src.tagName.toLowerCase();
+      if (tag === 'style') { dst.remove(); return; }
+      if (SHAPE_TAGS.has(tag)) {
+        const cs = getComputedStyle(src);
+        if (cs.display === 'none' || cs.visibility === 'hidden') {
+          dst.setAttribute('display', 'none');
+          return;
+        }
+        if (tag !== 'g' && tag !== 'svg') {
+          const fill = paintToSvg(cs.fill);
+          if (fill.color !== null) dst.setAttribute('fill', fill.color);
+          const fOp = parseFloat(cs.fillOpacity);
+          const effFOp = fill.opacity !== null ? fill.opacity * (Number.isFinite(fOp) ? fOp : 1) : fOp;
+          if (Number.isFinite(effFOp) && effFOp < 0.996) dst.setAttribute('fill-opacity', effFOp.toFixed(3));
+          const stroke = paintToSvg(cs.stroke);
+          if (stroke.color !== null) dst.setAttribute('stroke', stroke.color);
+          const sw = parseFloat(cs.strokeWidth);
+          if (stroke.color && stroke.color !== 'none' && Number.isFinite(sw)) dst.setAttribute('stroke-width', String(U.round1(sw)));
+          const sOp = parseFloat(cs.strokeOpacity);
+          const effSOp = stroke.opacity !== null ? stroke.opacity * (Number.isFinite(sOp) ? sOp : 1) : sOp;
+          if (Number.isFinite(effSOp) && effSOp < 0.996) dst.setAttribute('stroke-opacity', effSOp.toFixed(3));
+          if (cs.strokeLinecap && cs.strokeLinecap !== 'butt') dst.setAttribute('stroke-linecap', cs.strokeLinecap);
+          if (cs.strokeLinejoin && cs.strokeLinejoin !== 'miter') dst.setAttribute('stroke-linejoin', cs.strokeLinejoin);
+          if (cs.strokeDasharray && cs.strokeDasharray !== 'none') dst.setAttribute('stroke-dasharray', cs.strokeDasharray);
+          if (tag === 'text' || tag === 'tspan') {
+            if (cs.fontFamily) dst.setAttribute('font-family', cs.fontFamily.split(',')[0].replace(/['"]/g, '').trim() || 'Inter');
+            if (cs.fontSize) dst.setAttribute('font-size', cs.fontSize);
+            if (cs.fontWeight) dst.setAttribute('font-weight', cs.fontWeight);
+            if (cs.textAnchor && cs.textAnchor !== 'start') dst.setAttribute('text-anchor', cs.textAnchor);
+          }
+        }
+        const op = parseFloat(cs.opacity);
+        if (Number.isFinite(op) && op < 0.996) dst.setAttribute('opacity', op.toFixed(3));
+      }
+      const sKids = src.children || [];
+      const dKids = [...(dst.children || [])];
+      const len = Math.min(sKids.length, dKids.length);
+      for (let i = 0; i < len; i++) walkPair(sKids[i], dKids[i]);
+    };
+    walkPair(liveSvg, clonedSvg);
+  }
+
   function serializeSvgChildren(svgEl) {
     const ser = new XMLSerializer();
     let out = '';
@@ -1524,7 +1596,7 @@
           U.toHex(cRight, false) === hexTop && U.toHex(cBottom, false) === hexTop && U.toHex(cLeft, false) === hexTop &&
           Math.abs((cRight.a ?? 1) - (cTop.a ?? 1)) < 0.02 && Math.abs((cBottom.a ?? 1) - (cTop.a ?? 1)) < 0.02 && Math.abs((cLeft.a ?? 1) - (cTop.a ?? 1)) < 0.02;
         const hasAnySideBorder = !uniformBorder && Boolean(cTop || cRight || cBottom || cLeft);
-        const rad = Math.min(rw / 2, rh / 2, parseFloat(cs.borderTopLeftRadius) || 0);
+        const rad = Math.min(rw / 2, rh / 2, resolveCornerRadii(cs, rw, rh)[0]);
         const rx = rad > 0.5 ? ` rx="${U.round1(rad)}" ry="${U.round1(rad)}"` : '';
 
         // Clipping for overflow hidden / clip (supports X-only, Y-only, and XY clippers!)
@@ -1557,7 +1629,21 @@
           const stroke = uniformBorder
             ? ` stroke="${hexTop}" stroke-width="${bTop}"${(cTop.a ?? 1) < 0.996 ? ` stroke-opacity="${cTop.a.toFixed(2)}"` : ''}`
             : '';
-          out.push(`  <rect x="${cx}" y="${cy}" width="${rw}" height="${rh}"${rx} fill="${fill}"${fOp}${stroke}${fAttr}/>`);
+          // Native <circle> only for square 50%/9999px circles; <ellipse> only for explicit percentage ovals (border-radius: 50%);
+          // wide px pills (e.g. border-radius: 9999px on buttons/dropdowns) MUST stay <rect rx="h/2" ry="h/2"> stadium pills!
+          const rawRadTok = String(cs.borderTopLeftRadius || '').trim().split(/\s+/)[0] || '';
+          const isPctOval = rawRadTok.endsWith('%') && parseFloat(rawRadTok) >= 49;
+          const isSquare = Math.abs(rw - rh) <= 2;
+          const isFullRad = rad >= Math.min(rw, rh) / 2 - 1.5 && rw >= 4 && rh >= 4;
+          if (isFullRad && isSquare) {
+            const ecx = U.round1(cx + rw / 2), ecy = U.round1(cy + rh / 2);
+            out.push(`  <circle cx="${ecx}" cy="${ecy}" r="${U.round1((rw + rh) / 4)}" fill="${fill}"${fOp}${stroke}${fAttr}/>`);
+          } else if (isFullRad && isPctOval) {
+            const ecx = U.round1(cx + rw / 2), ecy = U.round1(cy + rh / 2);
+            out.push(`  <ellipse cx="${ecx}" cy="${ecy}" rx="${U.round1(rw / 2)}" ry="${U.round1(rh / 2)}" fill="${fill}"${fOp}${stroke}${fAttr}/>`);
+          } else {
+            out.push(`  <rect x="${cx}" y="${cy}" width="${rw}" height="${rh}"${rx} fill="${fill}"${fOp}${stroke}${fAttr}/>`);
+          }
         }
         if (hasAnySideBorder) {
           const emitSide = (x1, y1, x2, y2, sw, col) => {
@@ -1614,6 +1700,7 @@
         if (el.tagName.toLowerCase() === 'svg') {
           if (rw <= 0.5 || rh <= 0.5) return '';
           const clone = el.cloneNode(true);
+          inlineComputedSvgStyles(el, clone);
           inlineExternalUseRefs(clone);
           const vb = clone.getAttribute('viewBox') || el.getAttribute('viewBox') || `0 0 ${w} ${h}`;
           const inner = resolveCurrentColor(serializeSvgChildren(clone), cs);
@@ -1622,7 +1709,7 @@
             defs.push(`<clipPath id="pl-sc-${idNum}"><rect x="${cx}" y="${cy}" width="${rw}" height="${rh}"/></clipPath>`);
             svgClip += ` clip-path="url(#pl-sc-${idNum})"`;
           }
-          out.push(`  <svg x="${cx}" y="${cy}" width="${rw}" height="${rh}" viewBox="${escXml(vb)}" preserveAspectRatio="xMidYMid slice"${opAttr}>${inner}</svg>`);
+          out.push(`  <svg x="${cx}" y="${cy}" width="${rw}" height="${rh}" viewBox="${escXml(vb)}" preserveAspectRatio="xMidYMid meet"${opAttr}>${inner}</svg>`);
           return `<g id="${escXml(uniqSvgId(nameOf(el)))}"${svgClip}>\n${out.join('\n')}\n</g>`;
         }
 
@@ -1688,7 +1775,7 @@
           mediaDone++;
           emitProg(40 + Math.min(1, mediaDone / totalMedia) * 44, `Capturing ${isVid ? 'video' : el.tagName === 'CANVAS' ? 'canvas' : 'images'} (${mediaDone}/${totalMedia})…`);
           let dataUrl = await mediaElToDataUrl(el, imgCache, missingOrigins);
-          if (!dataUrl && el.tagName === 'CANVAS' && shootEmbeds && w >= 40 && h >= 40) {
+          if (!dataUrl && (el.tagName === 'CANVAS' || el.tagName === 'IMG') && shootEmbeds && w >= 16 && h >= 16) {
             dataUrl = await shootEmbeds(el);
           }
           const videoSrc = isVid ? (el.currentSrc || el.src || (el.querySelector('source') && el.querySelector('source').src) || '') : '';
@@ -2087,6 +2174,7 @@
           clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
           clone.setAttribute('width', String(w));
           clone.setAttribute('height', String(h));
+          inlineComputedSvgStyles(el, clone);
           inlineExternalUseRefs(clone);
           const resolvedSvg = resolveCurrentColor(clone.outerHTML, cs);
           return { type: 'SVG', name: nameOf(el), x, y, w, h, layoutPositioning: isAbs ? 'ABSOLUTE' : 'AUTO', opacity: op, svg: resolvedSvg };
@@ -2100,10 +2188,7 @@
           return {
             type: 'RECTANGLE', name: `EMBED: ${nameOf(el)}`, x, y, w, h,
             layoutPositioning: isAbs ? 'ABSOLUTE' : 'AUTO', opacity: op,
-            cornerRadii: [
-              parseFloat(cs.borderTopLeftRadius) || 0, parseFloat(cs.borderTopRightRadius) || 0,
-              parseFloat(cs.borderBottomRightRadius) || 0, parseFloat(cs.borderBottomLeftRadius) || 0
-            ],
+            cornerRadii: resolveCornerRadii(cs, w, h),
             fills: dataUrl
               ? [{ type: 'IMAGE', dataUrl, scaleMode: 'FILL' }]
               : [{ type: 'SOLID', color: { r: 0.95, g: 0.96, b: 0.97, a: 1 } }],
@@ -2154,7 +2239,7 @@
             itemSpacing: 0, counterAxisSpacing: 0, primaryAxisAlignItems: 'MIN', counterAxisAlignItems: 'MIN',
             paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0,
             sizingH: 'FIXED', sizingV: 'FIXED', clipsContent: true, opacity: op, blendMode: 'NORMAL',
-            cornerRadii: [parseFloat(cs.borderTopLeftRadius) || 0, parseFloat(cs.borderTopRightRadius) || 0, parseFloat(cs.borderBottomRightRadius) || 0, parseFloat(cs.borderBottomLeftRadius) || 0],
+            cornerRadii: resolveCornerRadii(cs, w, h),
             fills: bgFill, strokes, effects: parseEffectsList(cs), children: kids
           };
         }
@@ -2163,7 +2248,7 @@
           mediaDone++;
           emitProg(40 + Math.min(1, mediaDone / totalMedia) * 44, `Capturing ${el.tagName === 'VIDEO' ? 'video' : el.tagName === 'CANVAS' ? 'canvas' : 'images'} (${mediaDone}/${totalMedia})…`);
           let dataUrl = await mediaElToDataUrl(el, imgCache, missingOrigins);
-          if (!dataUrl && el.tagName === 'CANVAS' && shootEmbeds && w >= 40 && h >= 40) {
+          if (!dataUrl && (el.tagName === 'CANVAS' || el.tagName === 'IMG') && shootEmbeds && w >= 16 && h >= 16) {
             dataUrl = await shootEmbeds(el);
           }
           const node = {

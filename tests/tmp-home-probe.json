@@ -1,0 +1,227 @@
+{
+  "url": "https://dashboard.shikshagraha.org/",
+  "title": "Shikshagraha Dashboard",
+  "text": "Home\nDa hboard\nNetwork Health\nVoice  from the ground\n\nIndia ha  one of the world'  large t education  y tem  with 1 million public  chool . Through the leader hip of government, civil  ociety, and market actor , Indian public  chool  are  teadily improving. Thi  da hboard  how  how Indian public education  y tem i  improving.\n\n*Click on the map to  ee our network\n\n1903737\n\nMicro Improvement  initiated\n\n395061\n\nLeader  driving improvement \n\n214316\n\nSchool  driving improvement \n\n66783\n\nCommunity led improvement \n\n49\n\nMomentum partner \n\n15\n\nStrategic partner \n\n63.21 crore\n\nFund  mobili ed (INR)\n\n160.16 crore\n\nFund  orche trated (INR)\n\nLearner\nSchool & anganwadi\nCommunity\nEducation in titution \nSociety\nNetwork\n\n*Click any layer or tile to know more.\n\nWhat  hape  learner outcome ?\n\nA learner’  outcome  are  haped acro  multiple, interconnected layer .\n\nLearner\nSchool & anganwadi centre \nCommunity\nEducation in titution \nSociety\nNetwork\n\nThe learner i  at the centre of change and actively  hape  their own learning journey. Their participation, engagement, agency and time  pent meaningfully involved in learning directly influence the outcome  they experience.\n\nOur framework for mea uring i",
+  "svgCount": 4,
+  "svgs": [
+    {
+      "i": 0,
+      "cls": "bi bi-list",
+      "w": 0,
+      "h": 0,
+      "vb": "0 0 16 16",
+      "paths": 1,
+      "uses": 0,
+      "imgs": 0,
+      "html": "<svg _ngcontent-ng-c2407163198=\"\" xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"32\" fill=\"#572e91\" viewBox=\"0 0 16 16\" class=\"bi bi-list\"><path _ngcontent-ng-c2407163198=\"\" fill-rule=\"evenodd\" d=\"M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-"
+    },
+    {
+      "i": 1,
+      "cls": null,
+      "w": 620,
+      "h": 266,
+      "vb": null,
+      "paths": 279,
+      "uses": 0,
+      "imgs": 80,
+      "html": "<svg width=\"653\" height=\"280\"><g transform=\"translate(-1879.6298828125, -530.845703125) scale(4.628225326538086,4.628225326538086)\"><g><path class=\"country\" d=\"M649.598,218.926L650.048,218.61L650.675,219.161L650.375,220.154L649.252,220.416L648.253,220.18L648.0"
+    },
+    {
+      "i": 2,
+      "cls": null,
+      "w": 765,
+      "h": 408,
+      "vb": "0 0 1500 800",
+      "paths": 229,
+      "uses": 0,
+      "imgs": 80,
+      "html": "<svg viewBox=\"0 0 1500 800\" preserveAspectRatio=\"xMidYMid meet\" style=\"width: 100%;\"><g class=\"world\"><g class=\"country-tza\" transform=\"translate(440.9968223253161,516.469948438016) scale(1) translate(-690.9968223253161,-416.46994843801593)\"><path d=\"M688.759,"
+    },
+    {
+      "i": 3,
+      "cls": "layer-diagram",
+      "w": 656,
+      "h": 656,
+      "vb": "-56 -56 712 712",
+      "paths": 8,
+      "uses": 0,
+      "imgs": 6,
+      "html": "<svg _ngcontent-ng-c734386080=\"\" viewBox=\"-56 -56 712 712\" role=\"img\" class=\"layer-diagram\" aria-label=\"Outcome layers\"><defs _ngcontent-ng-c734386080=\"\"><radialGradient _ngcontent-ng-c734386080=\"\" cx=\"50%\" cy=\"50%\" r=\"50%\" id=\"outcomes-diagram-0-netRest\"><sto"
+    }
+  ],
+  "imgs": [
+    {
+      "src": "https://dashboard.shikshagraha.org/assets/icons/main_logo.png",
+      "w": 640
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/micro_improvements_initiated.svg",
+      "w": 60
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/leaders_driving_improvements.svg",
+      "w": 100
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/schools_driving_improvements.svg",
+      "w": 100
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/community_led_improvements.svg",
+      "w": 100
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/momentum_partners.svg",
+      "w": 100
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/strategic_partners.svg",
+      "w": 100
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/funds_mobilised_inr.svg",
+      "w": 100
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/funds_orchestrated_inr.svg",
+      "w": 100
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/1m1b.jpg",
+      "w": 200
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/alohomora.jpg",
+      "w": 500
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/alokit.jpg",
+      "w": 400
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/amansa_capital.jpg",
+      "w": 457
+    },
+    {
+      "src": "https://dashboard.shikshagraha.org/assets/partners/default-partner.svg",
+      "w": 259
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/atmashakti_trust.jpg",
+      "w": 200
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/aws.jpg",
+      "w": 190
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/axis.jpg",
+      "w": 2560
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/bharat_dekho.jpg",
+      "w": 180
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/blavatnik_school_of_government.jpg",
+      "w": 591
+    },
+    {
+      "src": "https://storage.googleapis.com/prod-sg-dashbaord/sg-dashboard/partners/butterfly_effect_media.jpg",
+      "w": 3041
+    }
+  ],
+  "anchors": [
+    {
+      "t": "",
+      "h": "https://shikshagraha.org/"
+    },
+    {
+      "t": "Home",
+      "h": "https://dashboard.shikshagraha.org/"
+    },
+    {
+      "t": "Da hboard",
+      "h": "https://dashboard.shikshagraha.org/dashboard"
+    },
+    {
+      "t": "Network Health",
+      "h": "https://dashboard.shikshagraha.org/network-health"
+    },
+    {
+      "t": "Voice  from the ground",
+      "h": "https://dashboard.shikshagraha.org/voices-from-the-ground"
+    },
+    {
+      "t": "",
+      "h": "https://www.instagram.com/shikshagraha/"
+    },
+    {
+      "t": "",
+      "h": "https://www.linkedin.com/company/shikshagraha/"
+    },
+    {
+      "t": "",
+      "h": "https://www.facebook.com/shikshagraha"
+    },
+    {
+      "t": "",
+      "h": "https://x.com/Shikshagraha"
+    },
+    {
+      "t": "",
+      "h": "https://www.youtube.com/@shikshagraha"
+    },
+    {
+      "t": "Home",
+      "h": "https://shikshagraha.org/"
+    },
+    {
+      "t": "About U",
+      "h": "https://shikshagraha.org/about-us"
+    },
+    {
+      "t": "Impact",
+      "h": "https://dashboard.shikshagraha.org/"
+    },
+    {
+      "t": "Samvaad",
+      "h": "https://shikshagraha.org/media-update/shiksha-samvaad-ignites-national-momentum-for-improving-indias-public-education-system"
+    },
+    {
+      "t": "Award",
+      "h": "https://shikshagraha.org/awards"
+    },
+    {
+      "t": "Common",
+      "h": "https://commons.shikshagraha.org/"
+    },
+    {
+      "t": "Media",
+      "h": "https://shikshagraha.org/story-archive"
+    },
+    {
+      "t": "Our Partner",
+      "h": "https://shikshagraha.org/#partners"
+    },
+    {
+      "t": "FAQ",
+      "h": "https://dashboard.shikshagraha.org/"
+    },
+    {
+      "t": "hello@ hik hagraha.org",
+      "h": "mailto:hello@shikshagraha.org"
+    },
+    {
+      "t": "Join the Movement",
+      "h": "https://docs.google.com/forms/d/e/1FAIpQLSfSX2bzdJzPBOlstfGg7vWqPFaS5weLnPpwIieR1DBdRgepPg/viewform"
+    }
+  ],
+  "matches": [
+    {
+      "tag": "A",
+      "cls": "sg-footer-navigation-link",
+      "text": "Samvaad"
+    }
+  ]
+}

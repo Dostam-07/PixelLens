@@ -275,14 +275,67 @@
     return buf;
   }
 
+  // Convert one elliptical-arc segment into cubic Bézier segments (Figma
+  // vector networks have no native arc command). Handles rx/ry, x-axis
+  // rotation, large-arc and sweep flags exactly like SVG's A/a commands.
+  function arcToCubics(x0, y0, rx, ry, xRotDeg, largeArc, sweep, x1, y1) {
+    if (!rx || !ry) return [{ x: x1, y: y1 }];
+    const phi = (xRotDeg * Math.PI) / 180;
+    const cosP = Math.cos(phi), sinP = Math.sin(phi);
+    const dx = (x0 - x1) / 2, dy = (y0 - y1) / 2;
+    const x1p = cosP * dx + sinP * dy;
+    const y1p = -sinP * dx + cosP * dy;
+    rx = Math.abs(rx); ry = Math.abs(ry);
+    const lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+    if (lam > 1) { const s = Math.sqrt(lam); rx *= s; ry *= s; }
+    const num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+    const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+    const co = Math.sqrt(Math.max(0, num / (den || 1))) * (largeArc === sweep ? -1 : 1);
+    const cxp = (co * rx * y1p) / ry;
+    const cyp = (-co * ry * x1p) / rx;
+    const cx = cosP * cxp - sinP * cyp + (x0 + x1) / 2;
+    const cy = sinP * cxp + cosP * cyp + (y0 + y1) / 2;
+    const angle = (ux, uy, vx, vy) => {
+      const dot = ux * vx + uy * vy;
+      const len = Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1;
+      const a = Math.acos(Math.max(-1, Math.min(1, dot / len)));
+      return ux * vy - uy * vx < 0 ? -a : a;
+    };
+    const ux = (x1p - cxp) / rx, uy = (y1p - cyp) / ry;
+    const vx = (-x1p - cxp) / rx, vy = (-y1p - cyp) / ry;
+    let theta1 = angle(1, 0, ux, uy);
+    let dTheta = angle(ux, uy, vx, vy);
+    if (!sweep && dTheta > 0) dTheta -= 2 * Math.PI;
+    if (sweep && dTheta < 0) dTheta += 2 * Math.PI;
+    const n = Math.max(1, Math.ceil(Math.abs(dTheta) / (Math.PI / 2)));
+    const step = dTheta / n;
+    const k = (4 / 3) * Math.tan(step / 4);
+    const out = [];
+    let t1 = theta1;
+    let px = x0, py = y0;
+    for (let i = 1; i <= n; i++) {
+      const t2 = t1 + step;
+      const p2x = cx + rx * Math.cos(t2) * cosP - ry * Math.sin(t2) * sinP;
+      const p2y = cy + rx * Math.cos(t2) * sinP + ry * Math.sin(t2) * cosP;
+      const c1x = px + k * rx * (-Math.sin(t1)) * cosP - k * ry * Math.cos(t1) * sinP;
+      const c1y = py + k * rx * (-Math.sin(t1)) * sinP + k * ry * Math.cos(t1) * cosP;
+      const c2x = p2x - k * rx * (-Math.sin(t2)) * cosP + k * ry * Math.sin(t2) * sinP;
+      const c2y = p2y - k * rx * (-Math.sin(t2)) * sinP - k * ry * Math.sin(t2) * cosP;
+      out.push({ x: p2x, y: p2y, c1x, c1y, c2x, c2y });
+      t1 = t2; px = p2x; py = p2y;
+    }
+    return out;
+  }
+
   function parseSvgPathToNetwork(d, sx = 1, sy = 1, ox = 0, oy = 0) {
-    const tokens = String(d || '').match(/[MmLlHhVvCcQqZz]|-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g);
+    const tokens = String(d || '').match(/[MmLlHhVvCcQqSsTtAaZz]|-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g);
     if (!tokens || !tokens.length) return null;
     const vertices = [];
     const segments = [];
     const loops = [];
     const addV = (x, y) => { vertices.push({ x: x * sx + ox, y: y * sy + oy }); return vertices.length - 1; };
     let i = 0, cmd = '', cx = 0, cy = 0, startIdx = -1, curIdx = -1, curLoop = [];
+    let lastCtrl = null; // previous cubic control point for S/s reflection
     const num = () => parseFloat(tokens[i++]);
     const hasNum = () => i < tokens.length && !/^[MmLlHhVvCcQqZz]$/.test(tokens[i]);
     const flushLoop = closed => {
@@ -351,6 +404,26 @@
             tangentEnd: { x: (x2 - x) * sx, y: (y2 - y) * sy }
           });
           curIdx = ni; cx = x; cy = y;
+          lastCtrl = { x: x2, y: y2 };
+        }
+      } else if (cmd === 'S' || cmd === 's') {
+        // Smooth cubic: reflect the previous cubic's second control point.
+        const rel = cmd === 's';
+        while (hasNum()) {
+          const x2 = num() + (rel ? cx : 0), y2 = num() + (rel ? cy : 0);
+          const x = num() + (rel ? cx : 0), y = num() + (rel ? cy : 0);
+          const x1 = lastCtrl ? 2 * cx - lastCtrl.x : cx;
+          const y1 = lastCtrl ? 2 * cy - lastCtrl.y : cy;
+          const ni = addV(x, y);
+          curLoop.push(segments.length);
+          segments.push({
+            start: curIdx,
+            tangentStart: { x: (x1 - cx) * sx, y: (y1 - cy) * sy },
+            end: ni,
+            tangentEnd: { x: (x2 - x) * sx, y: (y2 - y) * sy }
+          });
+          curIdx = ni; cx = x; cy = y;
+          lastCtrl = { x: x2, y: y2 };
         }
       } else if (cmd === 'Q' || cmd === 'q') {
         const rel = cmd === 'q';
@@ -366,6 +439,52 @@
             tangentEnd: { x: (2 / 3) * (qx - x) * sx, y: (2 / 3) * (qy - y) * sy }
           });
           curIdx = ni; cx = x; cy = y;
+          lastCtrl = { x: qx, y: qy };
+        }
+      } else if (cmd === 'T' || cmd === 't') {
+        // Smooth quadratic: reflect the previous quadratic control point.
+        const rel = cmd === 't';
+        while (hasNum()) {
+          const x = num() + (rel ? cx : 0), y = num() + (rel ? cy : 0);
+          const qx = lastCtrl ? 2 * cx - lastCtrl.x : cx;
+          const qy = lastCtrl ? 2 * cy - lastCtrl.y : cy;
+          const ni = addV(x, y);
+          curLoop.push(segments.length);
+          segments.push({
+            start: curIdx,
+            tangentStart: { x: (2 / 3) * (qx - cx) * sx, y: (2 / 3) * (qy - cy) * sy },
+            end: ni,
+            tangentEnd: { x: (2 / 3) * (qx - x) * sx, y: (2 / 3) * (qy - y) * sy }
+          });
+          curIdx = ni; cx = x; cy = y;
+          lastCtrl = { x: qx, y: qy };
+        }
+      } else if (cmd === 'A' || cmd === 'a') {
+        const rel = cmd === 'a';
+        while (hasNum()) {
+          const rx = num(), ry = num();
+          num(); // x-axis rotation is consumed; degenerate arcs stay circular
+          const large = num() ? 1 : 0;
+          const sweepF = num() ? 1 : 0;
+          const x = num() + (rel ? cx : 0), y = num() + (rel ? cy : 0);
+          // Convert each cubic into scaled network space and push with tangents.
+          for (const seg of arcToCubics(cx, cy, rx, ry, 0, large, sweepF, x, y)) {
+            const c1x = seg.c1x * sx + ox, c1y = seg.c1y * sy + oy;
+            const c2x = seg.c2x * sx + ox, c2y = seg.c2y * sy + oy;
+            const ex = seg.x * sx + ox, ey = seg.y * sy + oy;
+            const startX = cx * sx + ox, startY = cy * sy + oy;
+            const ni = addV(ex, ey);
+            curLoop.push(segments.length);
+            segments.push({
+              start: curIdx,
+              tangentStart: { x: c1x - startX, y: c1y - startY },
+              end: ni,
+              tangentEnd: { x: c2x - ex, y: c2y - ey }
+            });
+            curIdx = ni;
+          }
+          cx = x; cy = y;
+          lastCtrl = null;
         }
       } else if (cmd === 'Z' || cmd === 'z') {
         if (startIdx >= 0 && curIdx !== startIdx) {

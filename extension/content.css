@@ -493,7 +493,7 @@
   font-size: 13px; user-select: none;
 }
 #pl-figma-bar .pl-fig-actions, #pl-figma-bar .pl-fig-footer { display: flex; align-items: center; gap: 6px; min-width: 0; }
-#pl-figma-bar .pl-fig-footer { flex-wrap: nowrap; border-top: 1px solid rgba(255,255,255,0.08); padding: 7px 2px 1px; }
+#pl-figma-bar .pl-fig-footer { flex-wrap: wrap; border-top: 1px solid rgba(255,255,255,0.08); padding: 7px 2px 1px; }
 #pl-figma-bar .pl-fig-actions button, #pl-figma-bar .pl-fig-footer button {
   all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   height: 36px; min-height: 36px; padding: 0 11px; border-radius: 10px;
@@ -532,7 +532,7 @@
 #pl-fig-status[data-state="done"] { color: #86efac; }
 #pl-fig-status[data-state="warn"] { color: #fcd34d; }
 #pl-fig-status[data-state="err"] { color: #fca5a5; }
-#pl-fig-progress { order: 1; width: 100%; height: 4px; accent-color: #c7bcff; }
+#pl-fig-progress { order: 1; flex: 0 0 100%; width: 100%; height: 4px; accent-color: #c7bcff; margin-top: 2px; }
 #pl-fig-progress[hidden] { display: none; }
 @media (max-width: 540px) {
   #pl-figma-bar { min-width: 0; width: calc(100vw - 20px); }
@@ -855,3 +855,11 @@
 #pl-audit-hl-layer { position: fixed; inset: 0; z-index: 2147483637; pointer-events: none; }
 .pl-audit-box { position: fixed; outline: 1.5px solid #f59e0b; background: rgba(245,158,11,0.14); border-radius: 2px; }
 .pl-offgrid-badge { font: 700 9.5px/1 ui-monospace, Consolas, monospace; padding: 2px 6px; border-radius: 999px; background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.35); }
+
+/* ── Live Scan Line During Capture ── */
+#pl-scan-line {
+  position: fixed; left: 0; right: 0; top: 0; height: 2px; z-index: 2147483645;
+  display: none; pointer-events: none;
+  background: linear-gradient(90deg, transparent, #a78bfa, #c7bcff, #a78bfa, transparent);
+  box-shadow: 0 0 18px 2px rgba(199, 188, 255, 0.55);
+}

@@ -345,8 +345,9 @@
   const contrastBar = mk('div', 'pl-contrast-bar');
   const helpModal = mk('div', 'pl-help-modal');
   const auditHlLayer = mk('div', 'pl-audit-hl-layer');
+  const scanLine = mk('div', 'pl-scan-line');
 
-  document.documentElement.append(bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
+  document.documentElement.append(bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, scanLine, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
   function syncProgressOffset() {
     const barHeight = figmaBar.style.display === 'flex' ? (figmaBar.offsetHeight || 50) : 0;
     const trayOpen = figmaTray.style.display === 'flex';
@@ -365,23 +366,31 @@
 
   function showProgressHud(pct, label) {
     clearTimeout(progHideTimer);
+    const p = U.clamp(Math.round(Number(pct) || 0), 0, 100);
+    const text = label || 'Copying…';
     figStatus.dataset.state = 'busy';
-    if (figStatus.textContent !== label) figStatus.textContent = label || 'Copying...';
-    figProgress.value = pct;
+    figStatus.textContent = `${p}% · ${text}`;
+    figProgress.value = p;
     figProgress.hidden = false;
+    if (p > 4 && p < 95) {
+      scanLine.style.display = 'block';
+      scanLine.style.top = `${Math.round((p / 100) * Math.max(100, window.innerHeight - 2))}px`;
+    } else scanLine.style.display = 'none';
   }
 
   function finishProgressHud(text, kind = 'done', ms = 3600) {
     clearTimeout(progHideTimer);
     figProgress.hidden = true;
+    scanLine.style.display = 'none';
     figStatus.dataset.state = kind;
-    figStatus.textContent = text;
+    figStatus.textContent = kind === 'done' ? `100% · ${text}` : text;
     progHideTimer = setTimeout(resetCaptureStatus, ms);
   }
 
   function resetCaptureStatus() {
     clearTimeout(progHideTimer);
     figProgress.hidden = true;
+    scanLine.style.display = 'none';
     delete figStatus.dataset.state;
     figStatus.textContent = S.mode === 'figma' ? 'Click an element to copy it. Esc cancels.' : captureHint;
   }
@@ -1626,7 +1635,7 @@
   }
 
   async function makeCaptureThumb() {
-    const uiNodes = [figmaBar, figmaTray, schemaPrompt, toastEl, panel, vpPop, measureStrip, hintPill, guideLayer, dragRuler, contrastBar, helpModal, auditHlLayer];
+    const uiNodes = [figmaBar, figmaTray, schemaPrompt, scanLine, toastEl, panel, vpPop, measureStrip, hintPill, guideLayer, dragRuler, contrastBar, helpModal, auditHlLayer];
     const prev = uiNodes.map(n => n.style.visibility);
     uiNodes.forEach(n => { n.style.visibility = 'hidden'; });
     try {
@@ -1846,7 +1855,7 @@
   async function shootManyTainted(els, recoverAlpha) {
     if (!els || !els.length || typeof recoverAlpha !== 'function') return [];
     const results = new Array(els.length).fill(null);
-    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, guideLayer, dragRuler, contrastBar, helpModal, auditHlLayer, figmaBar, figmaTray, schemaPrompt, sidePanel, toastEl];
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, guideLayer, dragRuler, contrastBar, helpModal, auditHlLayer, scanLine, figmaBar, figmaTray, schemaPrompt, sidePanel, toastEl];
     const prevVisibility = uiNodes.map(n => n.style.visibility);
     uiNodes.forEach(n => { n.style.visibility = 'hidden'; });
     const stage = document.createElement('div');
@@ -4510,7 +4519,7 @@
     deactivate();
     figmaSizes?.disconnect();
     try { chrome.runtime.onMessage.removeListener(onMsg); } catch (_) {}
-    [bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl].forEach(n => n.remove());
+    [bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, scanLine, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl].forEach(n => n.remove());
     document.removeEventListener(DISPOSE_EVENT, dispose);
     clearInterval(orphanTimer);
   }

@@ -74,21 +74,22 @@ function ensureOffscreenSaver() {
 
 // Optional cross-origin stylesheet / image proxy
 async function fetchStylesheet(url) {
-  let origin;
+  let parsed;
   try {
-    origin = new URL(url).origin;
+    parsed = new URL(url);
   } catch (_) {
     return { ok: false };
   }
-  if (!/^https?:\/\//.test(origin)) return { ok: false };
-  if (!(await chrome.permissions.contains({ origins: [`${origin}/*`] }))) {
-    return { ok: false, needs: origin };
+  const isFile = parsed.protocol === 'file:';
+  if (!isFile && parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false };
+  if (!isFile && !(await chrome.permissions.contains({ origins: [`${parsed.origin}/*`] }))) {
+    return { ok: false, needs: parsed.origin };
   }
   try {
     const res = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
-    if (!res.ok) return { ok: false };
+    if (!res.ok && !isFile) return { ok: false };
     const type = res.headers.get('content-type') || '';
-    if (type && !/css|text\/plain/i.test(type)) return { ok: false };
+    if (!isFile && type && !/css|text\/plain/i.test(type)) return { ok: false };
     const text = await res.text();
     if (text.length > 8 * 1024 * 1024) return { ok: false };
     return { ok: true, text };
@@ -97,21 +98,35 @@ async function fetchStylesheet(url) {
   }
 }
 
+function guessImageMime(url) {
+  const clean = String(url || '').split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith('.svg')) return 'image/svg+xml';
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  if (clean.endsWith('.avif')) return 'image/avif';
+  if (clean.endsWith('.ico')) return 'image/x-icon';
+  return '';
+}
+
 async function fetchImageData(url) {
-  let origin;
+  let parsed;
   try {
-    origin = new URL(url).origin;
+    parsed = new URL(url);
   } catch (_) {
     return { ok: false };
   }
-  if (!/^https?:\/\//.test(origin)) return { ok: false };
-  if (!(await chrome.permissions.contains({ origins: [`${origin}/*`] }))) {
-    return { ok: false, needs: origin };
+  const isFile = parsed.protocol === 'file:';
+  if (!isFile && parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false };
+  if (!isFile && !(await chrome.permissions.contains({ origins: [`${parsed.origin}/*`] }))) {
+    return { ok: false, needs: parsed.origin };
   }
   try {
     const res = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(12000) });
-    if (!res.ok) return { ok: false };
-    const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!res.ok && !isFile) return { ok: false };
+    const rawType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const type = /^image\//.test(rawType) ? rawType : guessImageMime(url);
     if (!/^image\//.test(type)) return { ok: false };
     const buf = await res.arrayBuffer();
     if (buf.byteLength > 25 * 1024 * 1024) return { ok: false };

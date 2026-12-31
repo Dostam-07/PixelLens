@@ -276,8 +276,6 @@ Issues and pull requests are welcome!
 - Keep new UI strictly scoped under `#pl-*` / `.pl-*` selectors and zero-dependency inside `extension/` and `bridge/`.
 
 ## License
-
-<<<<<<< HEAD
 Released under the [MIT License](LICENSE).
 =======
 Released under the [MIT License](LICENSE).

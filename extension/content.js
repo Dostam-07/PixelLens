@@ -2001,7 +2001,7 @@
 
   // An iframe replay can fire 'load' before a SPA has rendered anything.
   // Use innerText (excludes <script>/<style>!) so we don't falsely treat an unbooted app shell as ready.
-  async function waitForFrameReady(fr, timeout = 8000) {
+  async function waitForFrameReady(fr, timeout = 8000, settleMs = 650) {
     const t0 = Date.now();
     let lastH = -1, stableAt = 0;
     while (Date.now() - t0 < timeout) {
@@ -2010,17 +2010,17 @@
         if (d && d.readyState === 'complete' && d.body) {
           const visibleText = (d.body.innerText || '').trim();
           const hasMedia = d.body.querySelector('img[src],svg,canvas,video');
-          if (visibleText.length > 20 || (visibleText.length > 0 && hasMedia)) {
+          if (visibleText.length > 20 || (visibleText.length > 0 && hasMedia) || (settleMs <= 300 && (visibleText.length > 0 || hasMedia))) {
             const h = Math.max(d.documentElement.scrollHeight || 0, d.body.scrollHeight || 0);
             if (h !== lastH) { lastH = h; stableAt = Date.now(); }
-            else if (Date.now() - stableAt >= 650) {
-              if (d.fonts && d.fonts.ready) await Promise.race([d.fonts.ready, U.sleep(1000)]);
+            else if (Date.now() - stableAt >= settleMs) {
+              if (d.fonts && d.fonts.ready) await Promise.race([d.fonts.ready, U.sleep(800)]);
               return true;
             }
           }
         }
       } catch (_) {}
-      await U.sleep(180);
+      await U.sleep(150);
     }
     return false;
   }
@@ -2101,44 +2101,153 @@
     }
     const sz = figmaTargetSize();
     const lockedApp = target === document.body && isLockedAppShell();
-    const hasLiveEmbeds = target === document.body && [...document.querySelectorAll('iframe,canvas')].some(el => {
+    const hasLiveCrossEmbed = target === document.body && [...document.querySelectorAll('iframe')].some(el => {
       if (U.isOwnUi(el)) return false;
       const r = el.getBoundingClientRect();
-      return r.width >= 60 && r.height >= 40;
+      return r.width >= 80 && r.height >= 60 && el.src && /^https?:\/\//i.test(el.src);
     });
     closeFigPopovers();
-    const onProgress = (pct, label) => showProgressHud(pct, label);
-    showProgressHud(2, hasLiveEmbeds ? 'Preparing page & live maps…' : lockedApp ? 'Capturing live app workspace…' : sz ? `Preparing ${sz.w}×${sz.h} viewport…` : 'Starting capture…');
+    const onProgress = (pct, label) => showProgressHud(pct, sz ? `[${sz.w}px] ${label}` : label);
+    showProgressHud(2, sz ? `Preparing ${sz.w}×${sz.h} viewport…` : lockedApp ? 'Capturing live app workspace…' : 'Starting capture…');
     let res = null;
     let captureSource = 'live';
-    if (sz && target === document.body && !hasLiveEmbeds && !lockedApp) {
-      await U.sendMsg({ type: 'PL_ALLOW_FRAMING' });
-      const fr = mk('iframe');
-      fr.style.cssText = `position:fixed;left:0;top:0;width:${sz.w}px;height:${sz.h}px;border:0;opacity:0.001;pointer-events:none;z-index:-1;`;
-      fr.setAttribute('sandbox', 'allow-same-origin allow-scripts');
-      fr.src = location.href;
+
+    const buildReplaySrcdoc = () => {
+      const headParts = [`<base href="${U.escAttr(location.href)}">`];
+      for (const node of document.head.querySelectorAll('link[rel="stylesheet"], style')) {
+        if (node.id && node.id.startsWith('pl-')) continue;
+        headParts.push(node.outerHTML);
+      }
+      // Also copy any runtime-inserted CSS rules that aren't serialized in <style>.textContent
+      const extraCss = [];
+      for (const sh of document.styleSheets) {
+        if (sh.href || (sh.ownerNode && sh.ownerNode.id && sh.ownerNode.id.startsWith('pl-'))) continue;
+        try {
+          if (sh.ownerNode && sh.ownerNode.textContent && sh.ownerNode.textContent.trim()) continue;
+          const rules = [...(sh.cssRules || [])].map(r => r.cssText).join('\n');
+          if (rules) extraCss.push(rules);
+        } catch (_) {}
+      }
+      if (extraCss.length) headParts.push(`<style>${extraCss.join('\n')}</style>`);
+      const bodyClone = document.body.cloneNode(true);
+      // Snapshot live <canvas> elements (Chart.js/Recharts/etc.) into <img> so they survive viewport replay
+      try {
+        const liveCvs = document.body.querySelectorAll('canvas');
+        const cloneCvs = bodyClone.querySelectorAll('canvas');
+        for (let i = 0; i < Math.min(liveCvs.length, cloneCvs.length); i++) {
+          const lc = liveCvs[i]; const r = lc.getBoundingClientRect();
+          if (r.width < 10 || r.height < 10) continue;
+          const png = lc.toDataURL('image/png');
+          const img = document.createElement('img');
+          img.src = png; img.style.cssText = lc.style.cssText; img.className = lc.className;
+          img.style.width = `${Math.round(r.width)}px`; img.style.height = `${Math.round(r.height)}px`;
+          cloneCvs[i].replaceWith(img);
+        }
+      } catch (_) {}
+      // Resolve loaded <img> src/currentSrc to absolute URLs so blob: replay never breaks relative assets
+      try {
+        const liveImgs = document.body.querySelectorAll('img');
+        const cloneImgs = bodyClone.querySelectorAll('img');
+        for (let i = 0; i < Math.min(liveImgs.length, cloneImgs.length); i++) {
+          const src = liveImgs[i].currentSrc || liveImgs[i].src;
+          if (src) { cloneImgs[i].setAttribute('src', src); cloneImgs[i].removeAttribute('srcset'); }
+        }
+      } catch (_) {}
+      // Preserve live form control values/checked state (dashboards, search bars, filters)
+      try {
+        const liveCtrls = document.body.querySelectorAll('input, textarea, select');
+        const cloneCtrls = bodyClone.querySelectorAll('input, textarea, select');
+        for (let i = 0; i < Math.min(liveCtrls.length, cloneCtrls.length); i++) {
+          const lc = liveCtrls[i], cc = cloneCtrls[i];
+          if (lc.tagName === 'TEXTAREA') cc.textContent = lc.value;
+          else if (lc.tagName === 'SELECT') {
+            [...cc.options].forEach((o, j) => { if (j === lc.selectedIndex) o.setAttribute('selected', ''); else o.removeAttribute('selected'); });
+          } else if (lc.type === 'checkbox' || lc.type === 'radio') {
+            if (lc.checked) cc.setAttribute('checked', ''); else cc.removeAttribute('checked');
+          } else cc.setAttribute('value', lc.value);
+        }
+      } catch (_) {}
+      bodyClone.querySelectorAll('[id^="pl-"], .pl-pinned-card, .pl-font-box, .pl-audit-box, .pl-guide, script').forEach(n => n.remove());
+      const htmlAttrs = [...document.documentElement.attributes].map(a => `${a.name}="${U.escAttr(a.value)}"`).join(' ');
+      const bodyAttrs = [...document.body.attributes].map(a => `${a.name}="${U.escAttr(a.value)}"`).join(' ');
+      return `<!doctype html><html ${htmlAttrs}><head><meta charset="utf-8">${headParts.join('')}</head><body ${bodyAttrs}>${bodyClone.innerHTML}</body></html>`;
+    };
+
+    const injectBaseHref = (html) => {
+      const baseTag = `<base href="${U.escAttr(location.href)}">`;
+      if (/<base\b/i.test(html)) return html;
+      if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, m => `${m}${baseTag}`);
+      return `<!doctype html><html><head>${baseTag}</head>${html}</html>`;
+    };
+
+    const runInReplayFrame = async (fr, mode) => {
+      fr.style.cssText = `position:fixed;left:0;top:0;width:${sz.w}px;height:${sz.h}px;max-width:none;min-width:0;border:0;opacity:0.001;pointer-events:none;z-index:-1;background:#fff;overflow:hidden;`;
       document.documentElement.appendChild(fr);
       try {
         await new Promise((resolve, reject) => {
-          const t = setTimeout(resolve, 12000);
+          const t = setTimeout(resolve, mode === 'srcdoc-static' ? 4000 : 12000);
           fr.addEventListener('load', () => { clearTimeout(t); resolve(); }, { once: true });
           fr.addEventListener('error', reject, { once: true });
         });
-        showProgressHud(14, `Loading ${sz.w}×${sz.h} layout…`);
-        await waitForFrameReady(fr);
+        showProgressHud(14, `Loading ${sz.w}×${sz.h} (${mode})…`);
+        await waitForFrameReady(fr, mode === 'srcdoc-static' ? 2000 : 7000, mode === 'srcdoc-static' ? 250 : 650);
+        // Same-origin src / srcdoc frames receive injected engine via background script
         await U.sendMsg({ type: 'PL_LOAD_FIGMA_FRAMES' });
-        if (fr.contentWindow && fr.contentWindow.PLFigma) {
-          res = (isJson || isKiwi)
-            ? await fr.contentWindow.PLFigma.captureLayoutJson(fr.contentDocument.body, { rtlShapes: isKiwi, onProgress })
-            : await fr.contentWindow.PLFigma.captureSvg(fr.contentDocument.body, { onProgress });
-          // Blocked/blank replay: discard it and capture the real live page instead.
-          const emptyLayout = (isJson || isKiwi) && (!res?.payload?.root || !Array.isArray(res.payload.root.children) || !res.payload.root.children.length);
-          if (res && (Number(res.nodes) < 2 || res.painted === false || emptyLayout)) res = null;
-          else if (res) captureSource = 'iframe';
+        const fw = fr.contentWindow;
+        const fd = fr.contentDocument;
+        if (!fw || !fd || !fd.body) return null;
+        if (!fw.PLFigma) {
+          // Wait briefly if executeScript just finished dispatching
+          await U.sleep(250);
         }
-      } catch (_) {}
-      finally {
+        if (!fw.PLFigma) return null;
+        const out = (isJson || isKiwi)
+          ? await fw.PLFigma.captureLayoutJson(fd.body, { rtlShapes: isKiwi, onProgress })
+          : await fw.PLFigma.captureSvg(fd.body, { onProgress });
+        const emptyLayout = (isJson || isKiwi) && (!out?.payload?.root || !Array.isArray(out.payload.root.children) || !out.payload.root.children.length);
+        if (out && (Number(out.nodes) < 2 || out.painted === false || emptyLayout)) return null;
+        return out;
+      } catch (_) {
+        return null;
+      } finally {
         fr.remove();
+      }
+    };
+
+    if (sz && target === document.body) {
+      await U.sendMsg({ type: 'PL_ALLOW_FRAMING' });
+      try {
+        const isHttp = /^https?:$/i.test(location.protocol);
+        const isFile = location.protocol === 'file:';
+        // 1) http(s): try live src iframe first (runs JS & media queries natively at exact sz.w × sz.h)
+        if (isHttp && !hasLiveCrossEmbed && !lockedApp) {
+          const fr = mk('iframe');
+          fr.src = location.href;
+          res = await runInReplayFrame(fr, 'src');
+          if (res) captureSource = `iframe-${sz.w}`;
+        }
+        // 2) file:// local HTML/CSS/JS dashboards: load pristine HTML into srcdoc (same-origin!)
+        // so JS-driven bubble charts, carousels, maps & mobile navbars compute cleanly at sz.w × sz.h!
+        if (!res && isFile) {
+          try {
+            const raw = await U.sendMsg({ type: 'PL_HTML_FETCH', url: location.href });
+            if (raw && raw.ok && raw.text && /<body/i.test(raw.text)) {
+              const frFile = mk('iframe');
+              frFile.srcdoc = injectBaseHref(raw.text);
+              res = await runInReplayFrame(frFile, 'srcdoc-live');
+              if (res) captureSource = `file-srcdoc-${sz.w}`;
+            }
+          } catch (_) {}
+        }
+        // 3) Universal fallback: static DOM+CSS srcdoc replay (works for strict headers, SPAs, and snapshots!)
+        if (!res) {
+          const html = buildReplaySrcdoc();
+          const fr2 = mk('iframe');
+          fr2.srcdoc = html;
+          res = await runInReplayFrame(fr2, 'srcdoc-static');
+          if (res) captureSource = `srcdoc-${sz.w}`;
+        }
+      } finally {
         U.sendMsg({ type: 'PL_DISALLOW_FRAMING' });
       }
     }
@@ -2149,8 +2258,9 @@
         ? await window.PLFigma.captureLayoutJson(target || document.body, { shootMany: shootManyTainted, shootEmbeds: captureLiveEmbeds, rtlShapes: isKiwi, onProgress })
         : await window.PLFigma.captureSvg(target || document.body, { shootEmbeds: captureLiveEmbeds, onProgress });
     }
+    const fellBackToLive = Boolean(sz && target === document.body && captureSource === 'live');
     try {
-      console.info('[PixelLens] Quick Copy', { mode: isKiwi ? 'kiwi' : isJson ? 'json' : 'svg', source: captureSource, ...(res && res.diag ? res.diag : { nodes: res && res.nodes, painted: res && res.painted }) });
+      console.info('[PixelLens] Quick Copy', { mode: isKiwi ? 'kiwi' : isJson ? 'json' : 'svg', targetViewport: sz, source: captureSource, ...(res && res.diag ? res.diag : { nodes: res && res.nodes, painted: res && res.painted }) });
     } catch (_) {}
     if (!isKiwi && !isJson && (!res?.svg || res.painted === false || (res.diag && res.diag.texts === 0 && res.diag.imgs === 0 && res.diag.vectors === 0))) {
       // Ultimate guarantee: never paste blank on canvas/protected/closed-Shadow-DOM apps!
@@ -2224,11 +2334,13 @@
         !ok ? 'Clipboard write failed — click once on the page and retry'
           : res.visualFallback
             ? `Copied visual snapshot. ${captureHint}.`
-            : lowContent
-              ? `Copied ${res.width}×${res.height} (${res.nodes} shapes, 0 text/images)`
-              : `Copied. ${captureHint}.`,
-        !ok ? 'err' : (lowContent && !res.visualFallback) ? 'warn' : 'done',
-        (lowContent || res.visualFallback) ? 4500 : 3800
+            : fellBackToLive
+              ? `Copied live ${res.width}×${res.height} (could not resize to ${sz.w}px).`
+              : lowContent
+                ? `Copied ${res.width}×${res.height} (${res.nodes} shapes, 0 text/images)`
+                : `Copied ${res.width}×${res.height}. ${captureHint}.`,
+        !ok ? 'err' : (lowContent || fellBackToLive) && !res.visualFallback ? 'warn' : 'done',
+        (lowContent || res.visualFallback || fellBackToLive) ? 4800 : 3800
       );
       if (ok) {
         await pushFigmaCapture({

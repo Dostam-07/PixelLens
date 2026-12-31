@@ -72,6 +72,26 @@ function ensureOffscreenSaver() {
   return saverPromise;
 }
 
+// Optional local file:// / page HTML fetch (used for native-JS viewport replay on file:// dashboards)
+async function fetchHtmlText(url) {
+  let parsed;
+  try { parsed = new URL(url); } catch (_) { return { ok: false }; }
+  const isFile = parsed.protocol === 'file:';
+  if (!isFile && parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false };
+  if (!isFile && !(await chrome.permissions.contains({ origins: [`${parsed.origin}/*`] }))) {
+    return { ok: false, needs: parsed.origin };
+  }
+  try {
+    const res = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(8000) });
+    if (!res.ok && !isFile) return { ok: false };
+    const text = await res.text();
+    if (!text || text.length > 6 * 1024 * 1024) return { ok: false };
+    return { ok: true, text };
+  } catch (_) {
+    return { ok: false };
+  }
+}
+
 // Optional cross-origin stylesheet / image proxy
 async function fetchStylesheet(url) {
   let parsed;
@@ -180,7 +200,9 @@ async function notifyHostsGranted() {
 
 // Lazy module injection helper
 async function injectFiles(tabId, frameId, files, allFrames = false) {
-  const target = allFrames ? { tabId, allFrames: true } : { tabId, frameIds: [frameId || 0] };
+  const target = allFrames
+    ? { tabId, allFrames: true }
+    : { tabId, frameIds: [frameId || 0] };
   try {
     await chrome.scripting.executeScript({ target, files });
     return { ok: true };
@@ -337,6 +359,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'PL_CSS_FETCH') {
     fetchStylesheet(msg.url).then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (msg.type === 'PL_HTML_FETCH') {
+    fetchHtmlText(msg.url).then(sendResponse, () => sendResponse({ ok: false }));
     return true;
   }
 

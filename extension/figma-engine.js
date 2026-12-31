@@ -1631,16 +1631,28 @@
             : '';
           // Native <circle> only for square 50%/9999px circles; <ellipse> only for explicit percentage ovals (border-radius: 50%);
           // wide px pills (e.g. border-radius: 9999px on buttons/dropdowns) MUST stay <rect rx="h/2" ry="h/2"> stadium pills!
+          // IMPORTANT: always evaluate shape geometry on the TRUE unclipped box (x, y, w, h) and apply a <clipPath>
+          // when crossing activeClip, so partially clipped circles NEVER squish into distorted tall ovals!
+          const uRad = Math.min(w / 2, h / 2, resolveCornerRadii(cs, w, h)[0]);
+          const uRx = uRad > 0.5 ? ` rx="${U.round1(uRad)}" ry="${U.round1(uRad)}"` : '';
           const rawRadTok = String(cs.borderTopLeftRadius || '').trim().split(/\s+/)[0] || '';
           const isPctOval = rawRadTok.endsWith('%') && parseFloat(rawRadTok) >= 49;
-          const isSquare = Math.abs(rw - rh) <= 2;
-          const isFullRad = rad >= Math.min(rw, rh) / 2 - 1.5 && rw >= 4 && rh >= 4;
+          const isSquare = Math.abs(w - h) <= 2;
+          const isFullRad = uRad >= Math.min(w, h) / 2 - 1.5 && w >= 4 && h >= 4;
+          const crossesClip = x < activeClip.x0 - 0.5 || y < activeClip.y0 - 0.5 || x + w > activeClip.x1 + 0.5 || y + h > activeClip.y1 + 0.5;
+          let shapeClip = clipAttr;
+          if (crossesClip && !shapeClip) {
+            defs.push(`<clipPath id="pl-ec-${idNum}"><rect x="${cx}" y="${cy}" width="${rw}" height="${rh}"/></clipPath>`);
+            shapeClip = ` clip-path="url(#pl-ec-${idNum})"`;
+          }
           if (isFullRad && isSquare) {
-            const ecx = U.round1(cx + rw / 2), ecy = U.round1(cy + rh / 2);
-            out.push(`  <circle cx="${ecx}" cy="${ecy}" r="${U.round1((rw + rh) / 4)}" fill="${fill}"${fOp}${stroke}${fAttr}/>`);
+            const ecx = U.round1(x + w / 2), ecy = U.round1(y + h / 2);
+            out.push(`  <circle cx="${ecx}" cy="${ecy}" r="${U.round1((w + h) / 4)}" fill="${fill}"${fOp}${stroke}${fAttr}${shapeClip}/>`);
           } else if (isFullRad && isPctOval) {
-            const ecx = U.round1(cx + rw / 2), ecy = U.round1(cy + rh / 2);
-            out.push(`  <ellipse cx="${ecx}" cy="${ecy}" rx="${U.round1(rw / 2)}" ry="${U.round1(rh / 2)}" fill="${fill}"${fOp}${stroke}${fAttr}/>`);
+            const ecx = U.round1(x + w / 2), ecy = U.round1(y + h / 2);
+            out.push(`  <ellipse cx="${ecx}" cy="${ecy}" rx="${U.round1(w / 2)}" ry="${U.round1(h / 2)}" fill="${fill}"${fOp}${stroke}${fAttr}${shapeClip}/>`);
+          } else if (crossesClip) {
+            out.push(`  <rect x="${x}" y="${y}" width="${w}" height="${h}"${uRx} fill="${fill}"${fOp}${stroke}${fAttr}${shapeClip}/>`);
           } else {
             out.push(`  <rect x="${cx}" y="${cy}" width="${rw}" height="${rh}"${rx} fill="${fill}"${fOp}${stroke}${fAttr}/>`);
           }
@@ -1907,7 +1919,14 @@
       const rootClip = isFullRootEl ? { left: 0, top: 0, right: width, bottom: height, width, height } : null;
       const content = await walk(root, 0, rootClip, rootClip);
       emitProg(88, `Packing ${count} editable layers…`);
-      if (content) layers.push(content);
+      if (content) {
+        if (isFullRootEl) {
+          defs.push(`<clipPath id="pl-root-cp"><rect x="0" y="0" width="${width}" height="${height}"/></clipPath>`);
+          layers.push(`<g id="Page" clip-path="url(#pl-root-cp)">\n${content}\n</g>`);
+        } else {
+          layers.push(content);
+        }
+      }
 
       // Resolve the REAL background color or gradient (dark, colored, or light — never blindly white!)
       const isDarkUi = (() => {

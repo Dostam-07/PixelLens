@@ -277,7 +277,4 @@ Issues and pull requests are welcome!
 
 ## License
 
-<<<<<<< HEAD
-Released under the [MIT License](LICENSE).
-=======
 Released under the [MIT License](LICENSE).

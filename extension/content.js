@@ -37,6 +37,8 @@
     auditStep: 4,
     auditHlVal: null,
     contrastPick: null,
+    cbMode: null,
+    siteCapture: null,
     gridOn: false,
     grid: { type: 'columns', count: 12, margin: 40, gutter: 20, size: 16, color: '#0D99FF', opacity: 15 },
     grids: [], gridIndex: 0,
@@ -66,6 +68,10 @@
   let fontBoxes = [];
   let toastTimer = null;
   let lastExport = null;
+  let annotateModal = null;
+  let annotateState = null;
+  let annotateCaptureBusy = false;
+  let siteCaptureToken = 0;
   let curCursor = { x: 0, y: 0 };
 
   // Load persisted preferences
@@ -119,6 +125,7 @@
   const panel = mk('div', 'pl-panel'); panel.style.display = 'none';
   const toastEl = mk('div', 'pl-toast');
   const ICONS = {
+    annotate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
     inspect: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V6a2 2 0 0 1 2-2h3"/><path d="M15 4h3a2 2 0 0 1 2 2v3"/><path d="M20 15v3a2 2 0 0 1-2 2h-3"/><path d="M9 20H6a2 2 0 0 1-2-2v-3"/><path d="m10 10 8 3.2-3.4.9-.9 3.4Z" fill="currentColor" stroke="none"/></svg>',
     measure: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v4M11 7v3M15 7v4M19 7v3"/></svg>',
     grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>',
@@ -183,6 +190,7 @@
     </div>
     <button data-act="responsive" aria-label="Responsive mode">${ICONS.responsive}${tt('Responsive', 'R')}</button>
     <button data-act="outlines" aria-label="Element outlines">${ICONS.outline}${tt('Outlines', 'Shift+O')}</button>
+    <button data-act="annotate" aria-label="Annotate screenshot">${ICONS.annotate}${tt('Annotate', '')}</button>
     <button data-act="sidepanel" aria-label="Side panel">${ICONS.panel}${tt('Panel', 'O')}</button>
     <span class="pl-sep"></span>
     <button data-act="help" aria-label="Keyboard shortcuts">${ICONS.help}${tt('Shortcuts', '?')}</button>
@@ -275,6 +283,8 @@
     <div class="pl-fig-pop-sep"></div>
     <button id="pl-fig-page"><span>Copy Layered SVG</span><span class="pl-fig-pop-sub">SVG</span></button>
     <button id="pl-fig-save-svg"><span>Save .svg File</span><span class="pl-fig-pop-sub">File</span></button>
+    <button id="pl-fig-annotate"><span>Annotate screenshot</span><span class="pl-fig-pop-sub">PNG</span></button>
+    <button id="pl-fig-site"><span>Capture site…</span><span class="pl-fig-pop-sub">Multi-page</span></button>
     <div class="pl-fig-pop-sep"></div>
     <button id="pl-fig-schema"><span>Native Auto Layout…</span><span class="pl-fig-pop-sub">⚙</span></button>
   `;
@@ -301,7 +311,9 @@
     <div class="pl-sp-subtabs" id="pl-sp-subtabs" style="display:none">
       <button data-pv="overview" class="pl-active">Overview</button>
       <button data-pv="colors">Colors</button>
+      <button data-pv="css">CSS</button>
       <button data-pv="contrast">Contrast</button>
+      <button data-pv="a11y">A11y</button>
       <button data-pv="fonts">Fonts</button>
       <button data-pv="media">Media</button>
       <button data-pv="anims">Anims</button>
@@ -314,6 +326,7 @@
   const assetModal = mk('div', 'pl-asset-preview');
   const fontModal = mk('div', 'pl-font-details');
   const xpModal = mk('div', 'pl-xp-modal');
+  const siteModal = mk('div', 'pl-site-modal');
   const fontTrackBar = mk('div', 'pl-font-track-bar');
   const paHover = mk('div', 'pl-pa-hover');
   const paSpot = mk('div', 'pl-pa-spot');
@@ -347,7 +360,7 @@
   const auditHlLayer = mk('div', 'pl-audit-hl-layer');
   const scanLine = mk('div', 'pl-scan-line');
 
-  document.documentElement.append(bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, scanLine, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
+  document.documentElement.append(bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, scanLine, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, siteModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
   function syncProgressOffset() {
     const barHeight = figmaBar.style.display === 'flex' ? (figmaBar.offsetHeight || 50) : 0;
     const trayOpen = figmaTray.style.display === 'flex';
@@ -1156,6 +1169,246 @@
   }
   helpModal.addEventListener('click', e => { if (e.target === helpModal) openHelpModal(false); });
 
+  // ── Accessibility Audit & Color-Blindness Simulation ─────────
+  const A11Y_CATS = {
+    contrast: 'Contrast', alt: 'Alt text', headings: 'Headings', forms: 'Form labels',
+    controls: 'Controls', touch: 'Touch targets', landmarks: 'Landmarks & ARIA'
+  };
+  const CB_FILTERS = {
+    protanopia: '0.567 0.433 0 0 0  0.558 0.442 0 0 0  0 0.242 0.758 0 0  0 0 0 1 0',
+    deuteranopia: '0.625 0.375 0 0 0  0.700 0.300 0 0 0  0 0.300 0.700 0 0  0 0 0 1 0',
+    tritanopia: '0.950 0.050 0 0 0  0 0.433 0.567 0 0  0 0.475 0.525 0 0  0 0 0 1 0',
+    achromatopsia: '0.299 0.587 0.114 0 0  0.299 0.587 0.114 0 0  0.299 0.587 0.114 0 0  0 0 0 1 0'
+  };
+
+  function clearColorBlind() {
+    if (document.body) document.body.style.filter = S._cbPrevFilter || '';
+    document.getElementById('pl-cb-svg')?.remove();
+    S.cbMode = null;
+    delete S._cbPrevFilter;
+  }
+
+  function applyColorBlindness(mode) {
+    if (!mode || mode === 'normal' || !CB_FILTERS[mode]) { clearColorBlind(); return; }
+    if (!S.cbMode) S._cbPrevFilter = document.body ? document.body.style.filter : '';
+    let svg = document.getElementById('pl-cb-svg');
+    if (!svg) {
+      svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.id = 'pl-cb-svg';
+      svg.setAttribute('aria-hidden', 'true');
+      svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;';
+      svg.innerHTML = `<defs>${Object.entries(CB_FILTERS).map(([k, matrix]) => `<filter id="pl-cb-${k}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${matrix}"/></filter>`).join('')}</defs>`;
+      document.documentElement.appendChild(svg);
+    }
+    S.cbMode = mode;
+    document.body.style.setProperty('filter', `url(#pl-cb-${mode})`, 'important');
+  }
+
+  function a11yVisible(el) {
+    if (!el || !el.isConnected || U.isOwnUi(el)) return false;
+    if (el.matches('script,style,template,noscript,meta,link,head,title')) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
+    if (el.checkVisibility && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) === false) return false;
+    return el.getClientRects().length > 0;
+  }
+
+  function a11yAccessibleName(el) {
+    const bits = [];
+    const add = v => { const s = String(v || '').replace(/\s+/g, ' ').trim(); if (s) bits.push(s); };
+    if (el.getAttribute) {
+      add(el.getAttribute('aria-label'));
+      const lb = el.getAttribute('aria-labelledby');
+      if (lb) for (const id of lb.split(/\s+/)) add(document.getElementById(id)?.textContent);
+      if (el.getAttribute('title')) add(el.getAttribute('title'));
+    }
+    if (el.tagName === 'IMG') add(el.getAttribute('alt'));
+    if (el.labels && el.labels.length) for (const label of el.labels) add(label.textContent);
+    if (el.tagName === 'INPUT' && ['button', 'submit', 'reset'].includes((el.type || '').toLowerCase())) add(el.value);
+    if (['BUTTON', 'A', 'SUMMARY'].includes(el.tagName) || el.isContentEditable) add(el.innerText || el.textContent);
+    el.querySelectorAll?.('img[alt]')?.forEach(img => add(img.getAttribute('alt')));
+    el.querySelectorAll?.('svg title')?.forEach(t => add(t.textContent));
+    return bits.join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function a11yFocusable() {
+    const sel = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex], [contenteditable="true"], audio[controls], video[controls]';
+    const nodes = [...document.querySelectorAll(sel)].filter(el =>
+      !U.isOwnUi(el) && !el.disabled && el.tabIndex >= 0 && a11yVisible(el) && !el.closest('[aria-hidden="true"]')
+    );
+    const order = new Map(nodes.map((n, i) => [n, i]));
+    return nodes.sort((a, b) => {
+      const pa = a.tabIndex > 0 ? a.tabIndex : Infinity;
+      const pb = b.tabIndex > 0 ? b.tabIndex : Infinity;
+      if (pa !== pb) return pa - pb;
+      return order.get(a) - order.get(b);
+    });
+  }
+
+  function scanA11yPage() {
+    const findings = [];
+    const add = (category, severity, rule, message, el, detail = '') => {
+      if (findings.length >= 420) return;
+      const text = el ? (el.getAttribute?.('aria-label') || el.getAttribute?.('alt') || el.textContent || el.tagName || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+      findings.push({ category, severity, rule, message, selector: el ? U.selectorOf(el) : '', text, detail, el: el || null });
+    };
+
+    // 1. Contrast
+    const contrastResults = [];
+    const limit = 5000;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: el => U.isOwnUi(el) || el.matches('script,style,template,noscript,select,svg')
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+    });
+    let el, visited = 0;
+    while (visited < limit && (el = walker.nextNode())) {
+      visited++;
+      const text = [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join(' ').trim();
+      if (!text || !el.getClientRects().length || el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue;
+      const css = getComputedStyle(el);
+      if (css.visibility !== 'visible' || Number(css.opacity) === 0) continue;
+      contrastResults.push({ el, text: text.replace(/\s+/g, ' ').slice(0, 90), contrast: U.textContrast(el) });
+    }
+    const contrastFails = contrastResults.filter(r => r.contrast?.label === 'Fail');
+    const contrastUnknown = contrastResults.filter(r => !r.contrast).length;
+    for (const r of contrastFails.slice(0, 80)) {
+      const need = r.contrast.isLarge ? '3:1' : '4.5:1';
+      add('contrast', 'error', 'contrast-aa', `Text contrast ${r.contrast.ratio.toFixed(2)}:1 fails AA (needs ${need})`, r.el, r.text);
+    }
+
+    // 2. Alt text
+    for (const img of [...document.querySelectorAll('img, input[type="image"], area[href], [role="img"]')].slice(0, 2000)) {
+      if (!a11yVisible(img)) continue;
+      if (img.tagName === 'IMG') {
+        if (!img.hasAttribute('alt')) add('alt', 'error', 'alt-missing', 'Image is missing an alt attribute', img, img.currentSrc || img.src || '');
+        else {
+          const alt = img.getAttribute('alt').trim();
+          if (alt && (/\.(png|jpe?g|webp|gif|svg|avif)(\?|$)/i.test(alt) || /^(image|photo|picture|img|screenshot)[-_ ]?\d*$/i.test(alt) || /^(img|dsc|pxl)[-_ ]?\d+\.?/i.test(alt))) {
+            add('alt', 'warning', 'alt-generic', `Image alt text looks like a filename or placeholder (“${alt.slice(0, 40)}”)`, img, alt);
+          }
+        }
+      } else if (!a11yAccessibleName(img)) {
+        add('alt', 'error', 'alt-goal', 'Graphic has no accessible name', img, img.getAttribute('src') || '');
+      }
+    }
+    [...document.querySelectorAll('svg')].slice(0, 1000).forEach(svg => {
+      if (U.isOwnUi(svg) || !a11yVisible(svg)) return;
+      const hidden = svg.getAttribute('aria-hidden') === 'true' || svg.closest('[aria-hidden="true"]');
+      const named = svg.getAttribute('aria-label') || svg.querySelector('title') || svg.getAttribute('role') === 'presentation' || svg.getAttribute('focusable') === 'false';
+      if (!hidden && !named && svg.querySelector('circle,path,rect')) {
+        add('alt', 'warning', 'svg-unnamed', 'Visible SVG icon has no title, aria-label, or aria-hidden', svg, (svg.getAttribute('class') || '').slice(0, 60));
+      }
+    });
+
+    // 3. Headings
+    const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')].slice(0, 2000).filter(a11yVisible);
+    const h1s = headings.filter(h => h.tagName === 'H1' || (h.getAttribute('role') === 'heading' && h.getAttribute('aria-level') === '1'));
+    if (!headings.length) add('headings', 'warning', 'heading-none', 'Page has no headings', null, 'Add a logical heading outline');
+    if (headings.length && !h1s.length) add('headings', 'warning', 'heading-no-h1', 'Page is missing an H1 heading', null, 'Use exactly one primary heading');
+    if (h1s.length > 1) h1s.slice(1).forEach(h => add('headings', 'warning', 'heading-multi-h1', `Multiple H1 headings found (${h1s.length})`, h, h.textContent.trim().slice(0, 60)));
+    let prevLevel = 0;
+    headings.forEach(h => {
+      let level = /^H[1-6]$/.test(h.tagName) ? Number(h.tagName[1]) : U.clamp(Number(h.getAttribute('aria-level')) || 2, 1, 6);
+      const txt = (h.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt) add('headings', 'warning', 'heading-empty', `Empty heading (h${level})`, h, '');
+      if (prevLevel && level > prevLevel + 1) add('headings', 'warning', 'heading-skip', `Heading level jumps from h${prevLevel} to h${level}`, h, txt.slice(0, 60));
+      prevLevel = level;
+    });
+
+    // 4. Form labels
+    const fields = [...document.querySelectorAll('input, select, textarea')].slice(0, 2000).filter(el => {
+      if (!a11yVisible(el) || el.disabled) return false;
+      const t = (el.getAttribute('type') || '').toLowerCase();
+      return !['hidden', 'button', 'submit', 'reset', 'image'].includes(t);
+    });
+    for (const field of fields) {
+      if (!a11yAccessibleName(field)) add('forms', 'error', 'label-missing', 'Form field has no accessible label', field, field.getAttribute('placeholder') || field.getAttribute('name') || field.id || '');
+    }
+
+    // 5. Interactive controls
+    const controls = [...document.querySelectorAll('button, a[href], [role="button"], [role="link"], summary')].slice(0, 2000).filter(el => a11yVisible(el) && !el.disabled);
+    for (const c of controls) {
+      if (!a11yAccessibleName(c)) add('controls', 'error', 'control-unnamed', `${c.tagName === 'A' ? 'Link' : c.tagName === 'BUTTON' ? 'Button' : 'Interactive control'} has no accessible name`, c, c.getAttribute('href') || '');
+    }
+
+    // 6. Touch targets
+    const interactives = [...document.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="link"], [tabindex]:not([tabindex="-1"])')].slice(0, 3000).filter(el => a11yVisible(el) && !el.disabled && !el.closest('[aria-hidden="true"]'));
+    for (const it of interactives) {
+      const r = it.getBoundingClientRect();
+      if (r.width < 44 || r.height < 44) {
+        add('touch', 'warning', 'touch-target', `Touch target is ${Math.round(r.width)}×${Math.round(r.height)}px (min 44×44px)`, it, `${Math.round(r.width)}×${Math.round(r.height)}px`);
+      }
+    }
+
+    // 7. Landmarks & ARIA basics
+    if (!document.querySelector('main, [role="main"]')) add('landmarks', 'warning', 'landmark-main', 'Page has no main landmark', null, 'Add <main> or role="main" around the primary content');
+    const positiveTab = [...document.querySelectorAll('[tabindex]')].filter(el => Number(el.getAttribute('tabindex')) > 0 && a11yVisible(el) && !U.isOwnUi(el));
+    positiveTab.slice(0, 20).forEach(el => add('landmarks', 'warning', 'tabindex-positive', `Positive tabindex (${el.getAttribute('tabindex')}) overrides natural tab order`, el, U.selectorOf(el)));
+    const hiddenFocus = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')].slice(0, 2000).filter(el => a11yVisible(el) && !U.isOwnUi(el) && !el.disabled && el.tabIndex >= 0 && el.closest('[aria-hidden="true"]'));
+    hiddenFocus.slice(0, 20).forEach(el => add('landmarks', 'warning', 'aria-hidden-focus', 'Focusable element is inside aria-hidden="true"', el, U.selectorOf(el)));
+    const focusables = a11yFocusable();
+
+    const counts = { error: 0, warning: 0, info: 0 };
+    const byCategory = {};
+    for (const f of findings) {
+      counts[f.severity] = (counts[f.severity] || 0) + 1;
+      const c = byCategory[f.category] || (byCategory[f.category] = { errors: 0, warnings: 0, issues: 0 });
+      c.issues++;
+      if (f.severity === 'error') c.errors++; else if (f.severity === 'warning') c.warnings++;
+    }
+    let penalty = 0;
+    for (const f of findings) penalty += f.severity === 'error' ? 6 : f.severity === 'warning' ? 2 : 0;
+    const score = Math.max(0, Math.round(100 - Math.min(100, penalty)));
+    return {
+      url: location.href, title: document.title || location.hostname, viewport: window.innerWidth, scheme: (() => {
+        const bg = U.parseColor(getComputedStyle(document.body).backgroundColor);
+        return bg && U.luminance(bg) < 0.2 ? 'dark' : 'light';
+      })(),
+      score, counts, byCategory, findings,
+      contrast: { total: contrastResults.length, failed: contrastFails.length, passed: contrastResults.length - contrastFails.length - contrastUnknown, review: contrastUnknown },
+      tabOrder: focusables.map((el, i) => ({ index: i + 1, el, selector: U.selectorOf(el), label: a11yAccessibleName(el).slice(0, 60) })),
+      generatedAt: new Date().toISOString()
+    };
+  }
+
+  function serializeA11yReport(report) {
+    return {
+      url: report.url, title: report.title, viewport: report.viewport, scheme: report.scheme,
+      score: report.score, counts: report.counts, contrast: report.contrast,
+      categories: Object.fromEntries(Object.entries(report.byCategory).map(([k, v]) => [A11Y_CATS[k] || k, v])),
+      findings: report.findings.map(f => ({ category: A11Y_CATS[f.category] || f.category, severity: f.severity, rule: f.rule, message: f.message, selector: f.selector, text: f.text, detail: f.detail })),
+      generatedAt: report.generatedAt
+    };
+  }
+
+  function a11yReportMarkdown(report) {
+    const data = serializeA11yReport(report);
+    const lines = [
+      `# Accessibility Audit — ${data.title}`,
+      '',
+      `- **URL:** ${data.url}`,
+      `- **Viewport:** ${data.viewport}px (${data.scheme})`,
+      `- **Score:** ${data.score}/100`,
+      `- **Summary:** ${data.counts.error || 0} errors · ${data.counts.warning || 0} warnings · ${data.counts.info || 0} info`,
+      `- **Contrast:** ${data.contrast.failed} below AA · ${data.contrast.passed} pass · ${data.contrast.review} need review`,
+      `- **Generated:** ${data.generatedAt}`,
+      '',
+      '## Findings',
+      ...(data.findings.length ? data.findings.map(f => `- **[${f.severity.toUpperCase()}] ${f.category}: ${f.message}**\n  - Rule: \`${f.rule}\`\n  - Selector: \`${f.selector || 'n/a'}\`${f.detail ? `\n  - Detail: ${f.detail}` : ''}`) : ['- No automated issues found.']),
+      '',
+      '> Automated local checks only — manual keyboard, screen-reader, and real-device testing are still recommended.'
+    ];
+    return lines.join('\n') + '\n';
+  }
+
+  function a11yReportHtml(report) {
+    const data = serializeA11yReport(report);
+    const esc = U.escHtml;
+    const chips = Object.entries(data.categories).map(([name, c]) => `<span class="chip ${c.errors ? 'err' : c.warnings ? 'warn' : 'ok'}">${esc(name)}: ${c.errors} errors · ${c.warnings} warnings</span>`).join('');
+    const rows = data.findings.map(f => `<tr><td><span class="sev ${esc(f.severity)}">${esc(f.severity)}</span></td><td>${esc(f.category)}</td><td>${esc(f.message)}${f.detail ? `<br><small>${esc(f.detail)}</small>` : ''}</td><td><code>${esc(f.selector)}</code></td></tr>`).join('');
+    return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Accessibility Audit — ${esc(data.title)}</title><style>body{font:14px/1.5 system-ui,sans-serif;margin:32px;color:#111}h1{margin:0 0 8px}table{border-collapse:collapse;width:100%;margin-top:18px}td,th{border:1px solid #d5d9e2;padding:7px;text-align:left;vertical-align:top}code{font-size:11px;overflow-wrap:anywhere}.chip{display:inline-block;padding:4px 8px;border-radius:999px;margin:3px;font-size:12px}.err{background:#fee2e2;color:#991b1b}.warn{background:#fef3c7;color:#92400e}.ok{background:#dcfce7;color:#166534}.sev{font-weight:700;text-transform:uppercase;font-size:10px}.sev.error{color:#b91c1c}.sev.warning{color:#b45309}.meta{color:#555}</style></head><body><h1>Accessibility Audit — ${esc(data.title)}</h1><p class="meta">${esc(data.url)} · ${data.viewport}px (${esc(data.scheme)}) · generated ${esc(data.generatedAt)}</p><p><strong>Score: ${data.score}/100</strong> — ${data.counts.error || 0} errors, ${data.counts.warning || 0} warnings, ${data.counts.info || 0} info; contrast: ${data.contrast.failed} below AA, ${data.contrast.passed} pass, ${data.contrast.review} need review.</p><div>${chips}</div><table><thead><tr><th>Severity</th><th>Category</th><th>Finding</th><th>Selector</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No automated issues found.</td></tr>'}</tbody></table><p class="meta">Automated local checks only — manual keyboard, screen-reader, and real-device testing are still recommended.</p></body></html>`;
+  }
+
   // Off-grid Audit Scanner & Live Highlights
   function clearAuditHighlights() {
     auditHlLayer.innerHTML = '';
@@ -1849,6 +2102,8 @@
   figMorePop.querySelector('#pl-fig-dl').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'json', true); });
   figMorePop.querySelector('#pl-fig-page').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'svg', false); });
   figMorePop.querySelector('#pl-fig-save-svg').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'svg', true); });
+  figMorePop.querySelector('#pl-fig-annotate').addEventListener('click', () => { closeFigPopovers(); captureForAnnotate(); });
+  figMorePop.querySelector('#pl-fig-site').addEventListener('click', () => { closeFigPopovers(); openSiteCapture(); });
   figMorePop.querySelector('#pl-fig-schema').addEventListener('click', () => { closeFigPopovers(); openKiwiSchemaSetup(null); });
 
   // Dual-backdrop (white + black) straight-alpha screenshot recovery for cross-origin tainted media
@@ -2414,6 +2669,7 @@
   }
 
   async function renderSidePanel() {
+    if (!(S.panelTab === 'page' && S.pageView === 'a11y')) clearColorBlind();
     clearAuditHighlights();
     if (!S.panelOpen) { sidePanel.style.display = 'none'; fitFixedElements(false); return; }
     sidePanel.style.display = 'flex';
@@ -2854,6 +3110,140 @@
     });
   }
 
+  function scanCssSheetInfo() {
+    const vars = { base: {}, light: {}, dark: {} };
+    const bpMap = new Map();
+    const counts = { stylesheets: 0, rules: 0, mediaRules: 0, fontFaces: 0, keyframes: 0, blocked: 0 };
+    const readable = sh => {
+      if (window.PLExport && window.PLExport.readable) return window.PLExport.readable(sh);
+      try { return sh.cssRules; } catch (_) { return null; }
+    };
+    const addBreakpoints = mediaText => {
+      if (!mediaText) return;
+      const re = /(min|max)-width:\s*([\d.]+)(px|em|rem)/gi;
+      let m;
+      while ((m = re.exec(mediaText))) {
+        const px = Math.round(parseFloat(m[2]) * (/em/i.test(m[3]) ? 16 : 1));
+        if (px < 240 || px > 4000) continue;
+        const rec = bpMap.get(px) || { px, count: 0, minCount: 0, maxCount: 0 };
+        rec.count++;
+        if (m[1].toLowerCase() === 'min') rec.minCount++; else rec.maxCount++;
+        bpMap.set(px, rec);
+      }
+    };
+    function walk(rs, media = '') {
+      if (!rs) return;
+      for (const r of rs) {
+        if (!r) continue;
+        if (r.type === 4 && r.cssRules) {
+          counts.mediaRules++;
+          const mt = r.media?.mediaText || '';
+          addBreakpoints(mt);
+          walk(r.cssRules, `${media} ${mt}`.trim());
+          continue;
+        }
+        if (r.type === 5 || r.constructor?.name === 'CSSFontFaceRule') { counts.fontFaces++; continue; }
+        if (r.type === 7 || r.constructor?.name === 'CSSKeyframesRule') { counts.keyframes++; continue; }
+        if (r.cssRules && r.type !== 1) { walk(r.cssRules, media); continue; }
+        if (r.type !== 1 || !r.selectorText) continue;
+        counts.rules++;
+        const sel = r.selectorText;
+        const isDark = /prefers-color-scheme:\s*dark/i.test(media) || /(^|[\s,])(\.dark|\[data-theme=["']?dark)/i.test(sel);
+        const isLight = /prefers-color-scheme:\s*light/i.test(media) || /(^|[\s,])(\.light|\[data-theme=["']?light)/i.test(sel);
+        const isRoot = /(:root|\bhtml\b|\bbody\b)/i.test(sel) || isDark || isLight;
+        if (!isRoot) continue;
+        for (let i = 0; i < r.style.length; i++) {
+          const name = r.style[i];
+          if (!name.startsWith('--') || /^--(pl-|tw-|sr-)/i.test(name)) continue;
+          const val = r.style.getPropertyValue(name).trim();
+          if (!val) continue;
+          (isDark ? vars.dark : isLight ? vars.light : vars.base)[name] = val;
+        }
+      }
+    }
+    const isOwnSheet = sh => {
+      try {
+        const href = sh.href || sh.ownerNode?.href || '';
+        if (/^chrome-extension:\/\//i.test(href)) return true;
+        if (String(sh.ownerNode?.id || '').startsWith('pl-')) return true;
+      } catch (_) {}
+      return false;
+    };
+    const sheets = [...(document.styleSheets || []), ...(document.adoptedStyleSheets || [])].filter(sh => !isOwnSheet(sh));
+    counts.stylesheets = sheets.length;
+    for (const sh of sheets) {
+      if (sh.disabled) continue;
+      const rs = readable(sh);
+      if (!rs) { counts.blocked++; continue; }
+      try { walk(rs); } catch (_) {}
+    }
+    let rootCs = null;
+    try { rootCs = getComputedStyle(document.documentElement); } catch (_) {}
+    const resolved = {};
+    for (const kind of ['base', 'light', 'dark']) {
+      resolved[kind] = Object.fromEntries(Object.entries(vars[kind]).map(([k, v]) => {
+        let computed = v;
+        if (kind !== 'dark' && rootCs) { try { computed = rootCs.getPropertyValue(k).trim() || v; } catch (_) {} }
+        return [k, { raw: v, resolved: computed }];
+      }));
+    }
+    return {
+      vars: resolved,
+      breakpoints: [...bpMap.values()].sort((a, b) => a.px - b.px),
+      counts
+    };
+  }
+
+  function collectMatchedCssRules(target) {
+    const blocks = [];
+    const readable = sh => (window.PLExport && window.PLExport.readable) ? window.PLExport.readable(sh) : (() => { try { return sh.cssRules; } catch (_) { return null; } })();
+    const walk = (rs, media = '') => {
+      for (const ru of rs || []) {
+        if (blocks.length >= 40) return;
+        if (ru.cssRules && ru.type !== 1) {
+          const mt = ru.type === 4 ? `${media} ${ru.media?.mediaText || ''}`.trim() : media;
+          walk(ru.cssRules, mt);
+          continue;
+        }
+        if (ru.type !== 1 || !ru.selectorText) continue;
+        try {
+          if (!target.matches(ru.selectorText)) continue;
+          const props = [];
+          for (let i = 0; i < ru.style.length; i++) {
+            const p = ru.style[i];
+            props.push(`  ${p}: ${ru.style.getPropertyValue(p)};`);
+          }
+          if (props.length) blocks.push(`${media ? `@media ${media} ` : ''}${ru.selectorText} {\n${props.join('\n')}\n}`);
+        } catch (_) {}
+      }
+    };
+    for (const sh of [...(document.styleSheets || []), ...(document.adoptedStyleSheets || [])]) {
+      if (sh.disabled) continue;
+      try {
+        const href = sh.href || sh.ownerNode?.href || '';
+        if (/^chrome-extension:\/\//i.test(href) || String(sh.ownerNode?.id || '').startsWith('pl-')) continue;
+      } catch (_) {}
+      try { walk(readable(sh)); } catch (_) {}
+    }
+    if (target.style && target.style.cssText) blocks.push(`/* element.style */\n${target.style.cssText.replace(/;\s*/g, ';\n')}`);
+    return blocks;
+  }
+
+  async function openResponsiveAt(width, height) {
+    if (S.mode === 'figma') setElementCapture(false);
+    const w = U.clamp(Math.round(Number(width) || 1024), 200, 3840);
+    const h = U.clamp(Math.round(Number(height) || Math.min(1080, Math.max(600, Math.round(w * 0.75)))), 200, 3840);
+    S.respOpen = true;
+    frameInspectState = null;
+    S.respUrl = location.href;
+    S.respDevices = [{ name: `Breakpoint ${w}px`, width: w, height: h }];
+    S.respZoom = 0.75;
+    await U.sendMsg({ type: 'PL_ALLOW_FRAMING' });
+    renderResponsive();
+    syncToolbar();
+    renderGrid();
+  }
+
   function detectTech() {
     const urls = [...document.querySelectorAll('script[src], link[href]')].map(n => (n.src || n.href || '').toLowerCase());
     performance.getEntriesByType('resource').forEach(e => urls.push(e.name.toLowerCase()));
@@ -2874,6 +3264,196 @@
   }
 
   async function renderPageTab(body) {
+    if (S.pageView === 'a11y') {
+      clearAuditHighlights();
+      const report = scanA11yPage();
+      const data = serializeA11yReport(report);
+      const scoreCls = report.score >= 90 ? 'pl-a11y-good' : report.score >= 70 ? 'pl-a11y-mid' : 'pl-a11y-bad';
+      const catOrder = Object.keys(A11Y_CATS);
+      const shown = report.findings.slice(0, 80);
+      const sims = [['normal', 'Normal'], ['protanopia', 'Protanopia'], ['deuteranopia', 'Deuteranopia'], ['tritanopia', 'Tritanopia'], ['achromatopsia', 'Achromatopsia']];
+      body.innerHTML = `
+        <section class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Accessibility audit</span><button type="button" class="pl-btn" id="pl-a11y-rescan">Rescan</button></div>
+          <div class="pl-a11y-score ${scoreCls}"><strong>${report.score}</strong><span>/100</span><div>${report.counts.error || 0} errors · ${report.counts.warning || 0} warnings</div></div>
+          <div class="pl-a11y-cats">${catOrder.map(k => { const c = report.byCategory[k]; if (!c) return ''; return `<span class="pl-a11y-cat ${c.errors ? 'err' : c.warnings ? 'warn' : 'ok'}">${A11Y_CATS[k]} <b>${c.issues}</b></span>`; }).join('')}</div>
+          <div class="pl-contrast-note">Contrast: ${report.contrast.failed} below AA · ${report.contrast.passed} pass · ${report.contrast.review} need review. Automated local checks only — manual keyboard and screen-reader testing still matter.</div>
+        </section>
+        <section class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Findings (${report.findings.length})</span><button type="button" class="pl-btn" id="pl-a11y-taborder">Show tab order</button></div>
+          ${shown.length ? shown.map((f, i) => `<button type="button" class="pl-contrast-row pl-a11y-row" data-a11y-index="${i}">
+            <span><strong><span class="pl-a11y-sev ${f.severity}">${f.severity}</span> ${U.escHtml(A11Y_CATS[f.category] || f.category)}</strong><small>${U.escHtml(f.message)}</small><small class="pl-a11y-sel">${U.escHtml(f.selector || f.text || '')}</small></span>
+          </button>`).join('') : '<div class="pl-contrast-note">No automated issues found.</div>'}
+          ${report.findings.length > shown.length ? `<div class="pl-contrast-note">Showing ${shown.length} of ${report.findings.length} findings. Export the report for the complete list.</div>` : ''}
+        </section>
+        <section class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Color vision</span><span style="color:#94a3b8;font-size:10px">live preview</span></div>
+          <div class="pl-a11y-sims">${sims.map(([id, label]) => `<button type="button" class="pl-btn ${((!S.cbMode && id === 'normal') || S.cbMode === id) ? 'pl-btn-primary' : ''}" data-cb="${id}">${label}</button>`).join('')}</div>
+          <div class="pl-contrast-note">Simulation filters the live page only; PixelLens controls stay readable.</div>
+        </section>
+        <section class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Export report</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <select id="pl-a11y-fmt" class="pl-btn" style="background:#1e293b;color:#f8fafc;flex:1">
+              <option value="md">Markdown</option><option value="json">JSON</option><option value="html">HTML</option>
+            </select>
+            <button type="button" class="pl-btn" id="pl-a11y-copy">Copy</button>
+            <button type="button" class="pl-btn pl-btn-primary" id="pl-a11y-dl">Download</button>
+          </div>
+        </section>`;
+      body.querySelector('#pl-a11y-rescan').addEventListener('click', () => { renderPageTab(body); body.querySelector('#pl-a11y-rescan')?.focus(); });
+      body.querySelectorAll('[data-a11y-index]').forEach(btn => btn.addEventListener('click', () => {
+        const target = report.findings[Number(btn.dataset.a11yIndex)]?.el;
+        if (!target || !target.isConnected) { showToast('Element is no longer on the page. Rescan to update.'); return; }
+        if (window.innerWidth <= 640) {
+          S.panelOpen = false;
+          renderSidePanel();
+          syncToolbar();
+          if (figmaBar.style.display === 'flex') figTools.focus({ preventScroll: true });
+        }
+        target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        const r = target.getBoundingClientRect();
+        clearTimeout(paSpot._plContrastTimer);
+        paSpot.style.cssText = `display:block;left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px;`;
+        paSpot._plContrastTimer = setTimeout(() => { paSpot.style.display = 'none'; }, 2200);
+      }));
+      let tabOrderOn = false;
+      body.querySelector('#pl-a11y-taborder')?.addEventListener('click', e => {
+        tabOrderOn = !tabOrderOn;
+        clearAuditHighlights();
+        if (tabOrderOn) {
+          report.tabOrder.slice(0, 100).forEach(item => {
+            if (!item.el.isConnected) return;
+            const r = item.el.getBoundingClientRect();
+            if (r.width < 1 || r.height < 1) return;
+            const badge = mk('div', '', 'pl-a11y-numbox');
+            badge.dataset.n = String(item.index);
+            badge.title = item.label || item.selector;
+            badge.style.cssText = `left:${Math.max(0, r.left)}px;top:${Math.max(0, r.top)}px;width:${r.width}px;height:${r.height}px;`;
+            auditHlLayer.appendChild(badge);
+          });
+          showToast(`Showing tab order for ${Math.min(report.tabOrder.length, 100)} element(s)`);
+        }
+        e.currentTarget.classList.toggle('pl-btn-primary', tabOrderOn);
+      });
+      body.querySelectorAll('[data-cb]').forEach(btn => btn.addEventListener('click', () => {
+        const mode = btn.dataset.cb === 'normal' ? null : btn.dataset.cb;
+        if ((!mode && !S.cbMode) || (mode && S.cbMode === mode)) clearColorBlind();
+        else applyColorBlindness(mode);
+        body.querySelectorAll('[data-cb]').forEach(b => {
+          const id = b.dataset.cb;
+          b.classList.toggle('pl-btn-primary', id === 'normal' ? !S.cbMode : S.cbMode === id);
+        });
+      }));
+      const reportText = fmt => fmt === 'json' ? JSON.stringify(data, null, 2) + '\n' : fmt === 'html' ? a11yReportHtml(report) : a11yReportMarkdown(report);
+      const fileBase = (location.hostname || 'page').replace(/[^a-z0-9.-]/gi, '-');
+      body.querySelector('#pl-a11y-copy')?.addEventListener('click', async () => {
+        const fmt = body.querySelector('#pl-a11y-fmt').value;
+        const ok = await U.copyText(reportText(fmt));
+        showToast(ok ? `Copied ${fmt.toUpperCase()} accessibility report` : 'Copy failed');
+      });
+      body.querySelector('#pl-a11y-dl')?.addEventListener('click', async () => {
+        const fmt = body.querySelector('#pl-a11y-fmt').value;
+        const mime = fmt === 'json' ? 'application/json' : fmt === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8';
+        const ext = fmt === 'md' ? 'md' : fmt;
+        const ok = await U.saveBlob(new Blob([reportText(fmt)], { type: mime }), `${fileBase}-accessibility.${ext}`);
+        showToast(ok ? `Saved accessibility.${ext}` : 'Download failed');
+      });
+      return;
+    }
+    if (S.pageView === 'css') {
+      const info = scanCssSheetInfo();
+      const groups = [
+        ['base', 'Base', info.vars.base],
+        ['light', 'Light overrides', info.vars.light],
+        ['dark', 'Dark overrides', info.vars.dark]
+      ].filter(([, , obj]) => Object.keys(obj).length);
+      const totalVars = groups.reduce((n, [, , obj]) => n + Object.keys(obj).length, 0);
+      const bpList = info.breakpoints.map(b => ({
+        ...b,
+        label: [b.minCount ? `≥${b.px}px` : '', b.maxCount ? `≤${b.px}px` : ''].filter(Boolean).join(' / ') || `${b.px}px`
+      }));
+      const selEl = S.selectedEl && S.selectedEl.isConnected ? S.selectedEl : null;
+      const matchedBlocks = selEl ? collectMatchedCssRules(selEl) : [];
+      const cssText = groups.map(([kind, , obj]) => {
+        const selector = kind === 'base' ? ':root' : kind === 'dark' ? '.dark, [data-theme="dark"]' : '.light, [data-theme="light"]';
+        return `${selector} {\n${Object.entries(obj).map(([name, item]) => `  ${name}: ${item.raw};`).join('\n')}\n}`;
+      }).join('\n\n') + (groups.length ? '\n' : '');
+      const overflow = (() => {
+        try {
+          const vw = window.innerWidth;
+          const sw = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth || 0);
+          return { overflow: sw > vw + 2, sw, vw };
+        } catch (_) { return null; }
+      })();
+      const varRow = (name, item) => {
+        const c = U.parseColor(item.resolved || item.raw);
+        const valText = item.resolved && item.resolved !== item.raw ? `${item.raw} → ${item.resolved}` : item.raw;
+        return `<button type="button" class="pl-var-row" data-var-copy="var(${U.escAttr(name)})" data-var-search="${U.escAttr((name + ' ' + item.raw + ' ' + (item.resolved || '')).toLowerCase())}" title="Copy var(${U.escAttr(name)})">
+          <span class="pl-var-name">${U.escHtml(name)}</span>
+          ${c ? `<span class="pl-var-chip" style="background:${U.escAttr(U.toHex(c))}"></span>` : ''}
+          <span class="pl-var-val">${U.escHtml(valText)}</span>
+        </button>`;
+      };
+      body.innerHTML = `
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Stylesheet overview</span><span>${info.counts.stylesheets} sheet${info.counts.stylesheets === 1 ? '' : 's'}</span></div>
+          <div class="pl-stat-row">
+            <span class="pl-badge">${info.counts.rules} rules</span>
+            <span class="pl-badge">${info.counts.mediaRules} @media</span>
+            <span class="pl-badge">${info.counts.fontFaces} @font-face</span>
+            <span class="pl-badge">${info.counts.keyframes} keyframes</span>
+            ${overflow ? `<span class="pl-badge ${overflow.overflow ? 'pl-badge-bad' : 'pl-badge-ok'}">${overflow.overflow ? `Overflow +${overflow.sw - overflow.vw}px` : 'No horizontal overflow'}</span>` : ''}
+          </div>
+          ${info.counts.blocked ? `<div class="pl-contrast-note">${info.counts.blocked} stylesheet(s) were cross-origin and could not be read directly.</div>` : ''}
+        </div>
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Breakpoints (${bpList.length})</span>${bpList.length ? '<button type="button" class="pl-btn" id="pl-css-bp-resp">Open Responsive</button>' : ''}</div>
+          ${bpList.length ? `<div class="pl-bp-list">${bpList.map(b => `<button type="button" class="pl-btn pl-bp-chip" data-css-bp="${b.px}" title="Open Responsive at ${b.px}px (${b.count} rule${b.count === 1 ? '' : 's'})">${U.escHtml(b.label)}</button>`).join('')}</div>` : '<div class="pl-contrast-note">No readable @media width breakpoints found in stylesheets.</div>'}
+        </div>
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>CSS Variables (${totalVars})</span><button type="button" class="pl-btn" id="pl-css-copy-vars" ${totalVars ? '' : 'disabled'}>Copy CSS</button></div>
+          ${totalVars ? `<input id="pl-css-var-search" class="pl-input" type="search" placeholder="Filter variables…" aria-label="Filter CSS variables">
+          <div id="pl-css-vars-list">${groups.map(([kind, label, obj]) => `<div class="pl-var-group" data-var-group="${kind}"><div class="pl-var-group-title">${label} (${Object.keys(obj).length})</div>${Object.entries(obj).map(([name, item]) => varRow(name, item)).join('')}</div>`).join('')}</div>` : '<div class="pl-contrast-note">No root-level CSS custom properties detected.</div>'}
+        </div>
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Matched Rules</span>${selEl ? '<button type="button" class="pl-btn" id="pl-css-copy-rules">Copy</button>' : ''}</div>
+          ${selEl ? `<div class="pl-contrast-note">Selected: <code>${U.escHtml(U.selectorOf(selEl))}</code>${matchedBlocks.length ? '' : ' — no matching stylesheet rules found.'}</div>${matchedBlocks.length ? `<pre class="pl-code" style="max-height:240px">${U.escHtml(matchedBlocks.join('\n\n'))}</pre>` : ''}` : '<div class="pl-contrast-note">Select an element with the Inspector (<kbd>1</kbd>), then reopen this tab to list its matching stylesheet rules.</div>'}
+        </div>`;
+      body.querySelectorAll('[data-css-bp]').forEach(btn => btn.addEventListener('click', () => {
+        openResponsiveAt(Number(btn.dataset.cssBp));
+      }));
+      body.querySelector('#pl-css-bp-resp')?.addEventListener('click', () => {
+        openResponsive();
+      });
+      body.querySelector('#pl-css-var-search')?.addEventListener('input', e => {
+        const q = e.target.value.trim().toLowerCase();
+        body.querySelectorAll('.pl-var-group').forEach(group => {
+          let visible = 0;
+          group.querySelectorAll('.pl-var-row').forEach(row => {
+            const match = !q || (row.dataset.varSearch || '').includes(q);
+            row.style.display = match ? '' : 'none';
+            if (match) visible++;
+          });
+          group.style.display = visible ? '' : 'none';
+        });
+      });
+      body.querySelector('#pl-css-copy-vars')?.addEventListener('click', () => {
+        if (!cssText) return;
+        U.copyText(cssText);
+        showToast(`Copied ${totalVars} CSS variable(s)`);
+      });
+      body.querySelectorAll('[data-var-copy]').forEach(btn => btn.addEventListener('click', () => {
+        U.copyText(btn.dataset.varCopy);
+        showToast(`Copied ${btn.dataset.varCopy}`);
+      }));
+      body.querySelector('#pl-css-copy-rules')?.addEventListener('click', () => {
+        if (!matchedBlocks.length) return;
+        U.copyText(matchedBlocks.join('\n\n'));
+        showToast(`Copied ${matchedBlocks.length} matched rule(s)`);
+      });
+      return;
+    }
     if (S.pageView === 'contrast') {
       const results = [], limit = 5000, shown = 100;
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
@@ -2958,6 +3538,10 @@
       const tech = detectTech();
       body.innerHTML = `
         <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>Site Capture</span><button type="button" class="pl-btn pl-btn-primary" id="pl-open-site-capture">Capture site…</button></div>
+          <div class="pl-contrast-note">${S.siteCapture ? `Last scan: ${S.siteCapture.pages.filter(p => p.status === 'ok').length} page(s) merged · ${S.siteCapture.unified.palette.length} colors · ${S.siteCapture.unified.fonts.length} fonts` : 'Scan same-origin pages on this site and merge their colors, type, spacing, and tokens into one design system.'}</div>
+        </div>
+        <div class="pl-sp-sec">
           <div class="pl-sp-sec-title"><span>Social Preview</span><span style="color:#94a3b8;font-size:10px">Facebook · LinkedIn · X</span></div>
           <div class="pl-social-grid">${socialCards.map((c, i) => `
             <div class="pl-social-card">
@@ -3022,6 +3606,7 @@
         body.querySelectorAll('[data-og-step]').forEach(b => b.classList.toggle('pl-btn-primary', Number(b.dataset.ogStep) === S.auditStep));
         renderOffGrid();
       }));
+      body.querySelector('#pl-open-site-capture')?.addEventListener('click', openSiteCapture);
       body.querySelector('#pl-copy-meta')?.addEventListener('click', () => { U.copyText(metaBlock); showToast('Copied meta tags'); });
       body.querySelectorAll('[data-social-img]').forEach(b => b.addEventListener('click', async () => {
         const c = socialCards[Number(b.dataset.socialImg)];
@@ -3436,7 +4021,7 @@
     } catch (_) { showToast('Could not generate DESIGN.md on this page'); return; }
     const previousFocus = document.activeElement;
     const tabs = [['all', 'All'], ['colors', 'Colors'], ['typography', 'Fonts'], ['spacing', 'Spacing'],
-      ['rounded', 'Radius'], ['shadows', 'Shadows'], ['components', 'Components']];
+      ['rounded', 'Radius'], ['shadows', 'Shadows'], ['components', 'Components'], ['exports', 'Exports']];
     const byteSize = new TextEncoder().encode(md).length;
     dsModal.style.display = 'flex';
     dsModal.innerHTML = `
@@ -3462,6 +4047,9 @@
     const buttons = [...dsModal.querySelectorAll('[data-design-tab]')];
     const esc = U.escHtml;
     const row = (name, value, swatch = '') => `<div class="pl-design-row">${swatch}<span>${esc(name)}</span><code>${esc(value)}</code></div>`;
+    const exportFormats = window.PLDesign.exportFormats ? window.PLDesign.exportFormats(model, md, tokens) : {};
+    const exportKeys = Object.keys(exportFormats);
+    let exportKey = exportKeys.includes('agents') ? 'agents' : exportKeys[0];
     function selectTab(id, focus = false) {
       preview.setAttribute('aria-labelledby', `pl-design-tab-${id}`);
       for (const b of buttons) {
@@ -3471,6 +4059,38 @@
         if (selected && focus) b.focus();
       }
       if (id === 'all') preview.innerHTML = `<pre class="pl-code">${esc(md)}</pre>`;
+      else if (id === 'exports') {
+        if (!exportKeys.length) { preview.innerHTML = '<p>Export formats are not available.</p>'; return; }
+        const active = exportFormats[exportKey] || exportFormats[exportKeys[0]];
+        preview.innerHTML = `<div class="pl-export-wrap">
+          <div class="pl-export-row">
+            <select id="pl-export-fmt" class="pl-btn" aria-label="Export format">${exportKeys.map(k => `<option value="${esc(k)}" ${k === exportKey ? 'selected' : ''}>${esc(exportFormats[k].label)}</option>`).join('')}</select>
+            <button class="pl-btn pl-btn-primary" id="pl-export-copy">Copy</button>
+            <button class="pl-btn" id="pl-export-dl">Download</button>
+          </div>
+          <div class="pl-export-meta">${esc(active.file)} · ${((new TextEncoder().encode(active.text).length) / 1024).toFixed(1)} KB · local only</div>
+          <pre class="pl-code">${esc(active.text)}</pre>
+        </div>`;
+        preview.querySelector('#pl-export-fmt').addEventListener('change', e => {
+          exportKey = e.target.value;
+          selectTab('exports');
+          preview.querySelector('#pl-export-fmt')?.focus();
+        });
+        preview.querySelector('#pl-export-copy').onclick = async () => {
+          const ok = await U.copyText(active.text);
+          status.textContent = ok ? `${active.label} copied to clipboard.` : 'Copy failed.';
+          showToast(ok ? `Copied ${active.label}` : 'Copy failed');
+        };
+        preview.querySelector('#pl-export-dl').onclick = async () => {
+          try {
+            await U.saveBlob(new Blob([active.text], { type: active.mime }), active.file);
+            status.textContent = `Downloaded ${active.file}.`;
+            showToast(`Saved ${active.file}`);
+          } catch (_) {
+            status.textContent = `Could not save ${active.file}.`;
+          }
+        };
+      }
       else if (id === 'shadows') preview.innerHTML = model.shadows.length
         ? model.shadows.map((v, i) => row(`Shadow ${i + 1}`, v)).join('') : '<p>No shadows detected.</p>';
       else {
@@ -3504,7 +4124,7 @@
     dsModal.onkeydown = e => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
       if (e.key === 'Tab') {
-        const items = [...dsModal.querySelectorAll('button:not([disabled]), [tabindex="0"]')].filter(el => el.tabIndex >= 0);
+        const items = [...dsModal.querySelectorAll('button:not([disabled]), select:not([disabled]), [tabindex="0"]')].filter(el => el.tabIndex >= 0);
         if (e.shiftKey && document.activeElement === items[0]) { e.preventDefault(); items.at(-1).focus(); }
         else if (!e.shiftKey && document.activeElement === items.at(-1)) { e.preventDefault(); items[0].focus(); }
       }
@@ -3558,6 +4178,958 @@
       catch (_) { status.textContent = 'Token ZIP export failed.'; }
     };
     dsModal.querySelector('#pl-ds-close').focus();
+  }
+
+  // ── Multi-page Site Capture ───────────────────────────────────
+  function closeSiteCapture() {
+    siteCaptureToken++;
+    siteModal.style.display = 'none';
+    siteModal.innerHTML = '';
+    siteModal.onclick = null;
+  }
+
+  function openSiteCapture() {
+    siteCaptureToken++;
+    siteModal.style.display = 'flex';
+    siteModal.onclick = e => { if (e.target === siteModal) closeSiteCapture(); };
+    renderSiteCaptureForm();
+  }
+
+  function renderSiteCaptureForm() {
+    siteModal.innerHTML = `<div class="pl-modal-card pl-site-card" role="dialog" aria-modal="true" aria-label="Capture site">
+      <div class="pl-sp-sec-title"><span>Capture site</span><button type="button" class="pl-btn" id="pl-site-close" aria-label="Close site capture">✕</button></div>
+      <div class="pl-contrast-note">Scan same-origin pages and merge colors, typography, spacing, radii, breakpoints and CSS variables into one design system. Pages load one at a time in a hidden frame; nothing leaves your browser.</div>
+      <div class="pl-site-form">
+        <label class="pl-check"><input type="checkbox" id="pl-site-links" checked> Follow same-origin links on this page</label>
+        <label class="pl-check"><input type="checkbox" id="pl-site-sitemap-auto" checked> Try /sitemap.xml if available</label>
+        <label class="pl-field">Max pages <input type="number" id="pl-site-max" min="1" max="15" value="5"></label>
+        <label class="pl-field">Sitemap URL (optional) <input type="text" id="pl-site-sitemap" placeholder="https://site.com/sitemap.xml"></label>
+        <label class="pl-field">Extra URLs (one per line) <textarea id="pl-site-urls" rows="3" placeholder="https://site.com/pricing"></textarea></label>
+      </div>
+      <div class="pl-contrast-note">Skipped automatically: login, logout, signup, cart, checkout, account, admin, password, download links, file assets, mailto/tel/javascript links.</div>
+      <div class="pl-site-actions">
+        <button type="button" class="pl-btn" id="pl-site-cancel">Cancel</button>
+        <button type="button" class="pl-btn pl-btn-primary" id="pl-site-start">Start scan</button>
+      </div>
+      <div class="pl-site-status" id="pl-site-status" role="status"></div>
+    </div>`;
+    siteModal.querySelector('#pl-site-close').onclick = closeSiteCapture;
+    siteModal.querySelector('#pl-site-cancel').onclick = closeSiteCapture;
+    siteModal.querySelector('#pl-site-start').onclick = startSiteCaptureFromForm;
+    siteModal.querySelector('#pl-site-close').focus();
+  }
+
+  function normalizeSiteUrl(raw) {
+    try {
+      const u = new URL(String(raw || '').trim(), location.href);
+      if (!/^https?:$/.test(u.protocol) && u.protocol !== location.protocol) return null;
+      if (u.origin !== location.origin && !(u.protocol === 'file:' && location.protocol === 'file:')) return null;
+      u.hash = '';
+      return u.href;
+    } catch (_) { return null; }
+  }
+
+  function discoverSiteLinks() {
+    const cur = location.href.split('#')[0];
+    const skipRe = /(?:^|[\/._-])(login|logout|signin|signout|signup|register|cart|checkout|account|admin|password|reset|delete|remove|download|wp-admin|wp-login)(?:[\/._-]|$)/i;
+    const fileRe = /\.(?:png|jpe?g|gif|webp|svg|ico|pdf|zip|rar|7z|mp4|mp3|wav|css|js|json|xml|txt|csv|docx?|xlsx?|pptx?)(?:$|\?)/i;
+    const out = [];
+    for (const a of document.querySelectorAll('a[href]')) {
+      if (U.isOwnUi(a) || a.hasAttribute('download')) continue;
+      let u;
+      try { u = new URL(a.href, location.href); } catch (_) { continue; }
+      if (!/^https?:$/.test(u.protocol) && u.protocol !== location.protocol) continue;
+      if (u.origin !== location.origin && !(u.protocol === 'file:' && location.protocol === 'file:')) continue;
+      u.hash = '';
+      if (u.href === cur) continue;
+      if (skipRe.test(u.pathname + u.search)) continue;
+      if (fileRe.test(u.pathname)) continue;
+      out.push(u.href);
+      if (out.length >= 80) break;
+    }
+    return [...new Set(out)];
+  }
+
+  async function fetchSitemapUrls(sitemapUrl) {
+    const res = await fetch(sitemapUrl, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    const locsOf = t => [...String(t).matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/gi)].map(m => m[1].replace(/&amp;/g, '&').trim());
+    if (/<sitemapindex/i.test(text)) {
+      const out = [];
+      for (const child of locsOf(text).slice(0, 3)) {
+        if (out.length >= 40) break;
+        try {
+          const r = await fetch(child, { credentials: 'same-origin' });
+          if (!r.ok) continue;
+          out.push(...locsOf(await r.text()));
+        } catch (_) {}
+      }
+      return out;
+    }
+    return locsOf(text);
+  }
+
+  function loadSiteFrame(iframe, url, timeout = 15000) {
+    return new Promise(resolve => {
+      let done = false;
+      const finish = ok => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        iframe.onload = null;
+        iframe.onerror = null;
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), timeout);
+      iframe.onload = () => {
+        try {
+          const cur = iframe.contentWindow?.location?.href || '';
+          if (cur === 'about:blank' && url !== 'about:blank') return;
+        } catch (_) {}
+        finish(true);
+      };
+      iframe.onerror = () => finish(false);
+      try { iframe.src = url; } catch (_) { finish(false); }
+    });
+  }
+
+  function mergeSiteModels(models) {
+    const first = models[0].model;
+    const colorMap = new Map(), fontMap = new Map(), typeMap = new Map();
+    const spMap = new Map(), radMap = new Map(), shMap = new Map(), compMap = new Map();
+    const bpSet = new Set(), iconSet = new Set(), motionMap = new Map(), respMap = new Map(), sections = [];
+    const cssVars = { base: {}, light: {}, dark: {} };
+    const gridCounts = new Map();
+    for (const { url, model } of models) {
+      (model.palette || []).forEach(c => {
+        const cur = colorMap.get(c.hex) || { name: c.name, hex: c.hex, count: 0, roles: new Set() };
+        cur.count += c.count || 1;
+        (c.roles || []).forEach(role => cur.roles.add(role));
+        colorMap.set(c.hex, cur);
+      });
+      (model.fonts || []).forEach(f => {
+        const cur = fontMap.get(f.name) || { name: f.name, weights: new Set(), count: 0 };
+        (f.weights || []).forEach(weight => cur.weights.add(weight));
+        cur.count += 1;
+        fontMap.set(f.name, cur);
+      });
+      (model.typeScale || []).forEach(t => {
+        const key = `${t.fam}|${t.size}|${t.weight}`;
+        const cur = typeMap.get(key) || { ...t, count: 0 };
+        cur.count += t.count || 1;
+        cur.heading = Boolean(cur.heading || t.heading);
+        if (!cur.sample && t.sample) cur.sample = t.sample;
+        typeMap.set(key, cur);
+      });
+      (model.spacing || []).forEach(v => spMap.set(v, (spMap.get(v) || 0) + 1));
+      (model.radii || []).forEach(v => radMap.set(v, (radMap.get(v) || 0) + 1));
+      (model.shadows || []).forEach(v => shMap.set(v, (shMap.get(v) || 0) + 1));
+      (model.comps || []).forEach(c => {
+        const key = `${c.kind}|${c.label}|${c.height}|${c.bg}|${c.color}`;
+        if (!compMap.has(key)) compMap.set(key, c);
+      });
+      (model.breakpoints || []).forEach(v => bpSet.add(v));
+      (model.iconLibs || []).forEach(v => iconSet.add(v));
+      (model.motion || []).forEach(v => motionMap.set(v, (motionMap.get(v) || 0) + 1));
+      (model.respType || []).forEach(rt => {
+        const key = `${rt.sel}|${rt.media}|${rt.size}`;
+        if (!respMap.has(key)) respMap.set(key, rt);
+      });
+      (model.sections || []).forEach(sec => { if (sections.length < 24) sections.push({ ...sec, page: url }); });
+      for (const kind of ['base', 'light', 'dark']) Object.assign(cssVars[kind], model.cssVars?.[kind] || {});
+      gridCounts.set(model.gridBase, (gridCounts.get(model.gridBase) || 0) + 1);
+    }
+    const gridBase = [...gridCounts.entries()].filter(([g]) => g > 0).sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
+    const palette = [...colorMap.values()].sort((a, b) => b.count - a.count).slice(0, 32)
+      .map(c => ({ name: c.name, hex: c.hex, count: c.count, roles: [...c.roles] }));
+    const fonts = [...fontMap.values()].sort((a, b) => b.count - a.count).slice(0, 8)
+      .map(f => ({ name: f.name, weights: [...f.weights].sort((a, b) => a - b) }));
+    const typeScale = [...typeMap.values()].sort((a, b) => (b.heading - a.heading) || b.size - a.size || b.count - a.count).slice(0, 16)
+      .map(t => {
+        const role = t.size >= 48 ? 'display' : t.size >= 30 ? 'headline' : t.size >= 22 ? 'title' : t.size >= 16 ? 'body-lg' : t.size >= 14 ? 'body' : 'caption';
+        return { ...t, role };
+      });
+    const spacing = [...spMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([v]) => v).sort((a, b) => a - b);
+    const radii = [...radMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([v]) => v).sort((a, b) => a - b);
+    const shadows = [...shMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([v]) => v);
+    return {
+      ...first,
+      siteName: first.siteName,
+      host: first.host,
+      url: location.href,
+      palette, fonts, typeScale, gridBase, spacing, radii, shadows,
+      comps: [...compMap.values()].slice(0, 18),
+      sections,
+      iconLibs: [...iconSet],
+      breakpoints: [...bpSet].sort((a, b) => a - b),
+      respType: [...respMap.values()].slice(0, 16),
+      motion: [...motionMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([v]) => v),
+      liveAnims: models.reduce((n, { model }) => n + (model.liveAnims || 0), 0),
+      cssVars,
+      pages: models.map(({ url, model }) => ({
+        url, title: model.siteName, palette: model.palette.length, fonts: model.fonts.length, typeScale: model.typeScale.length
+      }))
+    };
+  }
+
+  function csvCell(v) {
+    const s = String(v == null ? '' : v);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+
+  function siteReportCsv(result) {
+    const { pages, unified } = result;
+    const rows = [['type', 'key', 'value', 'notes']];
+    rows.push(['site', 'name', unified.siteName, unified.url]);
+    rows.push(['site', 'pages', pages.filter(p => p.status === 'ok').length, `${pages.length} attempted`]);
+    unified.palette.forEach(c => rows.push(['color', c.name, c.hex, `${c.count} uses; ${c.roles.join(' ')}`]));
+    unified.fonts.forEach(f => rows.push(['font', f.name, f.weights.join(' '), '']));
+    unified.typeScale.forEach(t => rows.push(['typography', t.role, `${t.fam} ${t.size}px / ${t.weight}`, `line-height ${t.lh}px; ${t.sample || ''}`]));
+    unified.spacing.forEach(v => rows.push(['spacing', `${v}px`, `${v}px`, '']));
+    unified.radii.forEach(v => rows.push(['radius', v === 9999 ? 'full' : `${v}px`, v === 9999 ? '9999px' : `${v}px`, '']));
+    unified.breakpoints.forEach(v => rows.push(['breakpoint', `${v}px`, `${v}px`, '']));
+    pages.forEach(p => rows.push(['page', p.title || p.url, p.status, p.status === 'ok' ? `${p.colors} colors, ${p.fonts} fonts` : (p.error || '') + ' — ' + p.url]));
+    return rows.map(r => r.map(csvCell).join(',')).join('\n') + '\n';
+  }
+
+  function renderSiteProgress(pages, label) {
+    siteModal.innerHTML = `<div class="pl-modal-card pl-site-card" role="dialog" aria-modal="true" aria-label="Capture site progress">
+      <div class="pl-sp-sec-title"><span>Capture site</span><button type="button" class="pl-btn" id="pl-site-close" aria-label="Close site capture">✕</button></div>
+      <div class="pl-site-progress-title">${U.escHtml(label)}</div>
+      <div class="pl-site-pages">${pages.map(p => `<div class="pl-site-page ${p.status}"><span class="pl-site-status">${U.escHtml(p.status)}</span><span class="pl-site-url">${U.escHtml(p.title || p.url)}<small>${U.escHtml(p.url)}</small></span><span>${p.status === 'ok' ? `${p.colors} colors · ${p.fonts} fonts` : U.escHtml(p.error || '')}</span></div>`).join('')}</div>
+      <div class="pl-site-actions"><button type="button" class="pl-btn" id="pl-site-cancel-scan">Cancel scan</button></div>
+    </div>`;
+    siteModal.querySelector('#pl-site-close').onclick = closeSiteCapture;
+    siteModal.querySelector('#pl-site-cancel-scan').onclick = closeSiteCapture;
+  }
+
+  function renderSiteCaptureError(pages) {
+    siteModal.innerHTML = `<div class="pl-modal-card pl-site-card" role="dialog" aria-modal="true" aria-label="Capture site failed">
+      <div class="pl-sp-sec-title"><span>Capture site</span><button type="button" class="pl-btn" id="pl-site-close" aria-label="Close site capture">✕</button></div>
+      <div class="pl-contrast-note">No pages could be read. Same-origin pages that block framing with X-Frame-Options or CSP cannot be scanned.</div>
+      <div class="pl-site-pages">${pages.map(p => `<div class="pl-site-page ${p.status}"><span class="pl-site-status">${U.escHtml(p.status)}</span><span class="pl-site-url">${U.escHtml(p.url)}</span><span>${U.escHtml(p.error || '')}</span></div>`).join('')}</div>
+      <div class="pl-site-actions"><button type="button" class="pl-btn" id="pl-site-close2">Close</button><button type="button" class="pl-btn pl-btn-primary" id="pl-site-again">Scan again</button></div>
+    </div>`;
+    siteModal.querySelector('#pl-site-close').onclick = closeSiteCapture;
+    siteModal.querySelector('#pl-site-close2').onclick = closeSiteCapture;
+    siteModal.querySelector('#pl-site-again').onclick = renderSiteCaptureForm;
+  }
+
+  function renderSiteResults(result) {
+    const { pages, unified } = result;
+    const ok = pages.filter(p => p.status === 'ok').length;
+    const slug = (unified.host || 'site').replace(/[^a-z0-9.-]/gi, '-');
+    siteModal.innerHTML = `<div class="pl-modal-card pl-site-card" role="dialog" aria-modal="true" aria-label="Site capture results">
+      <div class="pl-sp-sec-title"><span>Site capture result</span><button type="button" class="pl-btn" id="pl-site-close" aria-label="Close site capture">✕</button></div>
+      <div class="pl-stat-row">
+        <span class="pl-badge pl-badge-ok">${ok} page${ok === 1 ? '' : 's'} merged</span>
+        <span class="pl-badge">${unified.palette.length} colors</span>
+        <span class="pl-badge">${unified.fonts.length} fonts</span>
+        <span class="pl-badge">${unified.typeScale.length} type styles</span>
+        <span class="pl-badge">${unified.breakpoints.length} breakpoints</span>
+      </div>
+      <div class="pl-site-pages">${pages.map(p => `<div class="pl-site-page ${p.status}"><span class="pl-site-status">${U.escHtml(p.status)}</span><span class="pl-site-url">${U.escHtml(p.title || p.url)}<small>${U.escHtml(p.url)}</small></span><span>${p.status === 'ok' ? `${p.colors} colors · ${p.fonts} fonts` : U.escHtml(p.error || '')}</span></div>`).join('')}</div>
+      <div class="pl-contrast-note">Unified system: ${unified.palette.length} colors · ${unified.fonts.length} fonts · ${unified.typeScale.length} type styles · grid ${unified.gridBase ? unified.gridBase + 'px' : 'free-form'}${unified.breakpoints.length ? ` · breakpoints ${unified.breakpoints.join(', ')}px` : ''}.</div>
+      <div class="pl-site-actions wrap">
+        <button type="button" class="pl-btn pl-btn-primary" id="pl-site-dl-md">Download DESIGN.md</button>
+        <button type="button" class="pl-btn" id="pl-site-copy-md">Copy DESIGN.md</button>
+        <button type="button" class="pl-btn" id="pl-site-dl-agents">Download AGENTS.md</button>
+        <button type="button" class="pl-btn" id="pl-site-dl-json">JSON report</button>
+        <button type="button" class="pl-btn" id="pl-site-dl-csv">CSV report</button>
+        <button type="button" class="pl-btn" id="pl-site-dl-zip">All Design ZIP</button>
+        <button type="button" class="pl-btn" id="pl-site-again">Scan again</button>
+      </div>
+      <div class="pl-site-status" id="pl-site-status" role="status" aria-live="polite"></div>
+    </div>`;
+    const status = siteModal.querySelector('#pl-site-status');
+    const getMd = () => window.PLDesign.markdown(unified);
+    const getTokens = () => window.PLDesign.designTokens(unified, 28, 14, 18);
+    siteModal.querySelector('#pl-site-close').onclick = closeSiteCapture;
+    siteModal.querySelector('#pl-site-again').onclick = renderSiteCaptureForm;
+    siteModal.querySelector('#pl-site-dl-md').onclick = async () => {
+      try {
+        const md = getMd();
+        const okSave = await U.saveBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), `${slug}-site-design.md`);
+        status.textContent = okSave ? `Saved ${slug}-site-design.md (${(new TextEncoder().encode(md).length / 1024).toFixed(1)} KB).` : 'Download failed.';
+      } catch (err) { status.textContent = `Failed: ${err && err.message || err}`; }
+    };
+    siteModal.querySelector('#pl-site-copy-md').onclick = async () => {
+      const okCopy = await U.copyText(getMd());
+      status.textContent = okCopy ? 'DESIGN.md copied to clipboard.' : 'Copy failed.';
+      showToast(okCopy ? 'Copied unified DESIGN.md' : 'Copy failed');
+    };
+    siteModal.querySelector('#pl-site-dl-agents').onclick = async () => {
+      try {
+        const md = getMd();
+        const formats = window.PLDesign.exportFormats ? window.PLDesign.exportFormats(unified, md, getTokens()) : {};
+        if (!formats.agents) { status.textContent = 'AGENTS.md export is unavailable.'; return; }
+        const okSave = await U.saveBlob(new Blob([formats.agents.text], { type: 'text/markdown;charset=utf-8' }), `${slug}-AGENTS.md`);
+        status.textContent = okSave ? `Saved ${slug}-AGENTS.md.` : 'Download failed.';
+      } catch (err) { status.textContent = `Failed: ${err && err.message || err}`; }
+    };
+    siteModal.querySelector('#pl-site-dl-json').onclick = async () => {
+      try {
+        const report = {
+          site: { name: unified.siteName, host: unified.host, url: unified.url, generatedAt: new Date().toISOString() },
+          pages, tokens: getTokens(), cssVars: unified.cssVars, breakpoints: unified.breakpoints
+        };
+        const okSave = await U.saveBlob(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), `${slug}-site-report.json`);
+        status.textContent = okSave ? `Saved ${slug}-site-report.json.` : 'Download failed.';
+      } catch (err) { status.textContent = `Failed: ${err && err.message || err}`; }
+    };
+    siteModal.querySelector('#pl-site-dl-csv').onclick = async () => {
+      try {
+        const okSave = await U.saveBlob(new Blob([siteReportCsv(result)], { type: 'text/csv;charset=utf-8' }), `${slug}-site-report.csv`);
+        status.textContent = okSave ? `Saved ${slug}-site-report.csv.` : 'Download failed.';
+      } catch (err) { status.textContent = `Failed: ${err && err.message || err}`; }
+    };
+    siteModal.querySelector('#pl-site-dl-zip').onclick = async e => {
+      const btn = e.currentTarget;
+      const orig = btn.textContent;
+      btn.disabled = true; btn.textContent = 'Bundling…';
+      status.textContent = 'Building unified DESIGN.md, tokens, CSS and swatches ZIP…';
+      try {
+        const md = getMd();
+        const tokens = getTokens();
+        const res = await window.PLDesign.exportAllDesignZip(unified, md, tokens);
+        status.textContent = `Downloaded ${res.filename} (${res.fileCount} files · ${(res.sizeBytes / 1024).toFixed(1)} KB).`;
+        showToast(`Saved ${res.filename}`, 3200);
+      } catch (err) {
+        status.textContent = `Bundle export failed: ${err && err.message || err}`;
+      } finally { btn.disabled = false; btn.textContent = orig; }
+    };
+  }
+
+  async function startSiteCaptureFromForm() {
+    const max = U.clamp(Number(siteModal.querySelector('#pl-site-max')?.value) || 5, 1, 15);
+    const follow = Boolean(siteModal.querySelector('#pl-site-links')?.checked);
+    const trySitemap = Boolean(siteModal.querySelector('#pl-site-sitemap-auto')?.checked);
+    const manualSitemap = siteModal.querySelector('#pl-site-sitemap')?.value.trim() || '';
+    const extraRaw = siteModal.querySelector('#pl-site-urls')?.value || '';
+    const token = ++siteCaptureToken;
+    if (!window.PLDesign) await U.sendMsg({ type: 'PL_LOAD_DESIGN' });
+    if (!window.PLDesign) { showToast('Failed to load DESIGN.md engine'); return; }
+    const urls = [];
+    const pushUrl = raw => { const u = normalizeSiteUrl(raw); if (u && !urls.includes(u)) urls.push(u); };
+    pushUrl(location.href);
+    if (follow) discoverSiteLinks().forEach(pushUrl);
+    extraRaw.split(/\r?\n/).forEach(line => { if (line.trim()) pushUrl(line); });
+    if (manualSitemap || trySitemap) {
+      try {
+        const smUrl = manualSitemap ? normalizeSiteUrl(manualSitemap) : (location.origin && location.origin !== 'null' ? new URL('/sitemap.xml', location.origin).href : null);
+        if (smUrl) {
+          const smUrls = await fetchSitemapUrls(smUrl);
+          smUrls.forEach(pushUrl);
+        }
+      } catch (_) {}
+    }
+    const targets = urls.slice(0, max);
+    if (!targets.length) { showToast('No same-origin URLs to scan'); renderSiteCaptureForm(); return; }
+    const pages = targets.map(url => ({ url, title: '', status: 'queued', colors: 0, fonts: 0, error: '' }));
+    renderSiteProgress(pages, `0 / ${targets.length} queued`);
+    const models = [];
+    const iframe = document.createElement('iframe');
+    iframe.className = 'pl-site-frame';
+    iframe.setAttribute('aria-hidden', 'true');
+    const capW = U.clamp(Math.min(1440, Math.max(1024, window.innerWidth || 1280)), 1024, 1440);
+    iframe.style.cssText = `position:fixed;left:-12000px;top:0;width:${capW}px;height:900px;border:0;opacity:0;pointer-events:none;`;
+    document.documentElement.appendChild(iframe);
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (token !== siteCaptureToken) return;
+        const page = pages[i];
+        page.status = 'scanning';
+        renderSiteProgress(pages, `${i + 1} / ${targets.length} scanning ${new URL(page.url).pathname || '/'}`);
+        try {
+          const loaded = await loadSiteFrame(iframe, page.url, 15000);
+          if (!loaded) throw new Error('Page did not load');
+          const win = iframe.contentWindow;
+          const doc = iframe.contentDocument;
+          if (!doc || !doc.body) throw new Error('Blocked or cross-origin page');
+          await U.sleep(450);
+          try { if (win.document.fonts && win.document.fonts.ready) await Promise.race([win.document.fonts.ready, U.sleep(1200)]); } catch (_) {}
+          if (token !== siteCaptureToken) return;
+          const model = window.PLDesign.extract(doc, win);
+          models.push({ url: page.url, model });
+          page.status = 'ok';
+          page.title = model.siteName;
+          page.colors = model.palette.length;
+          page.fonts = model.fonts.length;
+        } catch (err) {
+          page.status = 'failed';
+          page.error = String(err && err.message || err).slice(0, 90);
+        }
+        renderSiteProgress(pages, `${i + 1} / ${targets.length} done`);
+      }
+    } finally {
+      iframe.remove();
+    }
+    if (token !== siteCaptureToken) return;
+    if (!models.length) { renderSiteCaptureError(pages); return; }
+    const unified = mergeSiteModels(models);
+    const result = { pages, unified, models };
+    S.siteCapture = result;
+    renderSiteResults(result);
+    showToast(`Merged ${models.length} page(s) · ${unified.palette.length} colors`, 3600);
+  }
+
+  // ── Screenshot Annotator & Redaction ──────────────────────────
+  function closeAnnotator() {
+    if (annotateModal) { annotateModal.remove(); annotateModal = null; }
+    annotateState = null;
+  }
+
+  async function captureForAnnotate() {
+    if (annotateCaptureBusy) return;
+    annotateCaptureBusy = true;
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill,
+      guideLayer, dragRuler, scanLine, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal,
+      dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn,
+      toastEl, auditHlLayer, annotateModal].filter(Boolean);
+    const prev = uiNodes.map(n => n.style.visibility);
+    uiNodes.forEach(n => { n.style.visibility = 'hidden'; });
+    try {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'png' });
+      const url = shot && (shot.url || shot.dataUrl);
+      if (!url) { showToast('Could not capture the tab'); return; }
+      const name = `${(location.hostname || 'page').replace(/[^a-z0-9.-]/gi, '-')}-annotated.png`;
+      await openAnnotator(url, name);
+    } catch (err) {
+      showToast(`Screenshot failed: ${(err && err.message) || err}`);
+    } finally {
+      uiNodes.forEach((n, i) => { n.style.visibility = prev[i]; });
+      annotateCaptureBusy = false;
+    }
+  }
+
+  function openAnnotator(dataUrl, fileName = 'pixel-lens-screenshot.png') {
+    closeAnnotator();
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        try { buildAnnotator(img); resolve(true); }
+        catch (err) { console.error('[PixelLens] annotator failed', err); showToast('Could not open annotator'); resolve(false); }
+      };
+      img.onerror = () => { showToast('Could not load screenshot'); resolve(false); };
+      img.src = dataUrl;
+    });
+
+    function buildAnnotator(img) {
+      const baseCanvas = document.createElement('canvas');
+      baseCanvas.width = img.naturalWidth || img.width || 1;
+      baseCanvas.height = img.naturalHeight || img.height || 1;
+      baseCanvas.getContext('2d').drawImage(img, 0, 0);
+      const W = baseCanvas.width, H = baseCanvas.height;
+      const measureCtx = document.createElement('canvas').getContext('2d') || baseCanvas.getContext('2d');
+      const state = {
+        baseCanvas, width: W, height: H, fileName, layers: [], selectedId: null,
+        tool: 'rect', color: '#ff3b30', strokeWidth: 4, textValue: 'Label', stepNext: 1,
+        zoom: 1, fit: 1, history: [], future: [], idSeq: 1, drag: null
+      };
+      annotateState = state;
+      const TOOLS = [
+        ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['arrow', 'Arrow'], ['line', 'Line'],
+        ['pencil', 'Pencil'], ['highlight', 'Highlight'], ['text', 'Text'], ['step', 'Step number'],
+        ['redact', 'Redact'], ['blur', 'Blur'], ['pixelate', 'Pixelate']
+      ];
+      const modal = mk('div', 'pl-annot-modal');
+      annotateModal = modal;
+      modal.innerHTML = `<div class="pl-annot-card" role="dialog" aria-modal="true" aria-label="Screenshot annotator" tabindex="-1">
+        <div class="pl-annot-head"><div><strong>Annotate screenshot</strong><span class="pl-annot-sub">${W} × ${H} px · local only · redaction is baked into exported PNG</span></div><button class="pl-btn" id="pl-annot-close" aria-label="Close annotator">✕</button></div>
+        <div class="pl-annot-tools" role="toolbar" aria-label="Annotation tools">
+          <div class="pl-annot-toolgroup" id="pl-annot-tools">${TOOLS.map(([id, label]) => `<button type="button" class="pl-btn ${id === 'rect' ? 'pl-btn-primary' : ''}" data-tool="${id}" title="${label}">${label}</button>`).join('')}</div>
+          <span class="pl-annot-sep"></span>
+          <label class="pl-annot-field">Color <input type="color" id="pl-annot-color" value="#ff3b30" aria-label="Annotation color"></label>
+          <label class="pl-annot-field">Size <input type="number" id="pl-annot-width" min="1" max="40" value="4" aria-label="Stroke or text size"></label>
+          <label class="pl-annot-field">Text <input type="text" id="pl-annot-text" maxlength="80" value="Label" aria-label="Text label"></label>
+          <span class="pl-annot-sep"></span>
+          <button type="button" class="pl-btn" id="pl-annot-undo" title="Undo (Ctrl+Z)" disabled>↶</button>
+          <button type="button" class="pl-btn" id="pl-annot-redo" title="Redo (Ctrl+Shift+Z)" disabled>↷</button>
+          <span class="pl-annot-sep"></span>
+          <button type="button" class="pl-btn" id="pl-annot-zoom-out" title="Zoom out">−</button>
+          <span id="pl-annot-zoom-lbl" class="pl-annot-zoom">100%</span>
+          <button type="button" class="pl-btn" id="pl-annot-zoom-in" title="Zoom in">+</button>
+          <button type="button" class="pl-btn" id="pl-annot-fit" title="Fit to window">Fit</button>
+        </div>
+        <div class="pl-annot-main">
+          <div class="pl-annot-stage" id="pl-annot-stage"><canvas id="pl-annot-canvas"></canvas></div>
+          <aside class="pl-annot-side">
+            <div class="pl-sp-sec-title"><span>Layers</span><span id="pl-annot-count">0</span></div>
+            <div id="pl-annot-layers" class="pl-annot-layers"></div>
+            <div class="pl-annot-actions">
+              <button type="button" class="pl-btn" id="pl-annot-dup">Duplicate</button>
+              <button type="button" class="pl-btn" id="pl-annot-lock">Lock</button>
+              <button type="button" class="pl-btn" id="pl-annot-up" title="Bring forward">↑</button>
+              <button type="button" class="pl-btn" id="pl-annot-down" title="Send backward">↓</button>
+              <button type="button" class="pl-btn" id="pl-annot-del">Delete</button>
+            </div>
+          </aside>
+        </div>
+        <div class="pl-annot-foot">
+          <div class="pl-annot-status" id="pl-annot-status" role="status" aria-live="polite">Drag on the screenshot to draw. Select a layer to move, resize, lock, or delete it.</div>
+          <div class="pl-annot-actions">
+            <button type="button" class="pl-btn" id="pl-annot-copy">Copy PNG</button>
+            <button type="button" class="pl-btn pl-btn-primary" id="pl-annot-dl">Download PNG</button>
+          </div>
+        </div>
+      </div>`;
+      document.documentElement.appendChild(modal);
+      modal.style.display = 'flex';
+
+      const canvas = modal.querySelector('#pl-annot-canvas');
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      const status = modal.querySelector('#pl-annot-status');
+      const colorInput = modal.querySelector('#pl-annot-color');
+      const widthInput = modal.querySelector('#pl-annot-width');
+      const textInput = modal.querySelector('#pl-annot-text');
+      const undoBtn = modal.querySelector('#pl-annot-undo');
+      const redoBtn = modal.querySelector('#pl-annot-redo');
+      const lockBtn = modal.querySelector('#pl-annot-lock');
+      state.fit = Math.min(1, (window.innerWidth * 0.62) / W, (window.innerHeight * 0.66) / H) || 1;
+
+      const uid = () => state.idSeq++;
+      const selectedLayer = () => state.layers.find(l => l.id === state.selectedId) || null;
+      const scaleNow = () => state.fit * state.zoom;
+      const rgba = (hex, alpha) => {
+        const c = U.parseColor(hex) || { r: 0, g: 0, b: 0 };
+        return `rgba(${c.r},${c.g},${c.b},${alpha})`;
+      };
+      function beginChange() {
+        state.history.push(JSON.stringify(state.layers));
+        if (state.history.length > 40) state.history.shift();
+        state.future = [];
+        syncButtons();
+      }
+      function syncButtons() {
+        undoBtn.disabled = !state.history.length;
+        redoBtn.disabled = !state.future.length;
+        const sel = selectedLayer();
+        lockBtn.textContent = sel?.locked ? 'Unlock' : 'Lock';
+      }
+      function syncZoom() {
+        const s = scaleNow();
+        canvas.style.width = `${Math.max(40, Math.round(W * s))}px`;
+        canvas.style.height = `${Math.max(40, Math.round(H * s))}px`;
+        modal.querySelector('#pl-annot-zoom-lbl').textContent = `${Math.round(s * 100)}%`;
+      }
+      function ensureTextSize(l) {
+        const size = Math.max(8, Number(l.fontSize) || 20);
+        measureCtx.font = `700 ${size}px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
+        l.fontSize = size;
+        l.w = Math.max(24, Math.ceil(measureCtx.measureText(String(l.text || 'Label')).width) + 12);
+        l.h = Math.ceil(size * 1.35);
+      }
+      function bboxOf(l) {
+        if (l.type === 'text') { ensureTextSize(l); return { x: l.x, y: l.y, w: l.w, h: l.h }; }
+        if (l.type === 'step') return { x: l.x - l.r, y: l.y - l.r, w: l.r * 2, h: l.r * 2 };
+        if (l.points && l.points.length) {
+          const xs = l.points.map(p => p.x), ys = l.points.map(p => p.y);
+          const minX = Math.min(...xs), minY = Math.min(...ys), maxX = Math.max(...xs), maxY = Math.max(...ys);
+          return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
+        }
+        return { x: Math.min(l.x, l.x + l.w), y: Math.min(l.y, l.y + l.h), w: Math.abs(l.w), h: Math.abs(l.h) };
+      }
+      function drawLayer(g, l) {
+        const color = l.color || '#000';
+        const lw = Math.max(1, Number(l.width) || 4);
+        g.save();
+        g.lineCap = 'round'; g.lineJoin = 'round';
+        if (l.type === 'rect') {
+          g.fillStyle = rgba(color, 0.12); g.fillRect(l.x, l.y, l.w, l.h);
+          g.strokeStyle = color; g.lineWidth = lw; g.strokeRect(l.x, l.y, l.w, l.h);
+        } else if (l.type === 'ellipse') {
+          const cx = l.x + l.w / 2, cy = l.y + l.h / 2;
+          g.beginPath(); g.ellipse(cx, cy, Math.abs(l.w) / 2, Math.abs(l.h) / 2, 0, 0, Math.PI * 2);
+          g.fillStyle = rgba(color, 0.12); g.fill();
+          g.strokeStyle = color; g.lineWidth = lw; g.stroke();
+        } else if (l.type === 'line' || l.type === 'arrow') {
+          const pts = l.points || [];
+          if (pts.length >= 2) {
+            const a = pts[0], b = pts[pts.length - 1];
+            g.strokeStyle = color; g.lineWidth = lw; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+            if (l.type === 'arrow') {
+              const ang = Math.atan2(b.y - a.y, b.x - a.x), head = Math.max(10, lw * 3.2);
+              g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(b.x - head * Math.cos(ang - Math.PI / 7), b.y - head * Math.sin(ang - Math.PI / 7));
+              g.moveTo(b.x, b.y); g.lineTo(b.x - head * Math.cos(ang + Math.PI / 7), b.y - head * Math.sin(ang + Math.PI / 7)); g.stroke();
+            }
+          }
+        } else if (l.type === 'pencil' || l.type === 'highlight') {
+          const pts = l.points || [];
+          if (pts.length) {
+            g.strokeStyle = l.type === 'highlight' ? rgba(color, 0.32) : color;
+            g.lineWidth = l.type === 'highlight' ? Math.max(12, lw * 4) : lw;
+            g.lineCap = l.type === 'highlight' ? 'square' : 'round';
+            g.beginPath(); g.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+            if (pts.length === 1) g.lineTo(pts[0].x + 0.1, pts[0].y + 0.1);
+            g.stroke();
+          }
+        } else if (l.type === 'text') {
+          ensureTextSize(l);
+          const size = l.fontSize;
+          g.font = `700 ${size}px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
+          g.textBaseline = 'top';
+          g.lineWidth = Math.max(2, size / 7); g.strokeStyle = 'rgba(0,0,0,0.72)'; g.strokeText(String(l.text || 'Label'), l.x, l.y);
+          g.fillStyle = color; g.fillText(String(l.text || 'Label'), l.x, l.y);
+        } else if (l.type === 'step') {
+          const r = Math.max(8, l.r || 14);
+          g.beginPath(); g.arc(l.x, l.y, r, 0, Math.PI * 2); g.fillStyle = color; g.fill();
+          g.strokeStyle = '#fff'; g.lineWidth = Math.max(1.5, r / 8); g.stroke();
+          g.fillStyle = '#fff'; g.font = `800 ${Math.max(11, r * 1.05)}px system-ui, sans-serif`;
+          g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(l.n || 1), l.x, l.y + 1);
+        } else if (l.type === 'redact') {
+          g.fillStyle = color; g.fillRect(l.x, l.y, l.w, l.h);
+        } else if (l.type === 'blur') {
+          g.beginPath(); g.rect(l.x, l.y, l.w, l.h); g.clip();
+          g.filter = `blur(${Math.max(4, l.blur || 14)}px)`; g.drawImage(state.baseCanvas, 0, 0); g.filter = 'none';
+        } else if (l.type === 'pixelate') {
+          const block = Math.max(6, l.block || 14);
+          const sw = Math.max(1, Math.round(l.w / block)), sh = Math.max(1, Math.round(l.h / block));
+          const tmp = document.createElement('canvas'); tmp.width = sw; tmp.height = sh;
+          const tg = tmp.getContext('2d'); tg.imageSmoothingEnabled = true;
+          tg.drawImage(state.baseCanvas, l.x, l.y, l.w, l.h, 0, 0, sw, sh);
+          g.beginPath(); g.rect(l.x, l.y, l.w, l.h); g.clip();
+          g.imageSmoothingEnabled = false; g.drawImage(tmp, 0, 0, sw, sh, l.x, l.y, l.w, l.h);
+        }
+        g.restore();
+      }
+      function drawSelection(g) {
+        const sel = selectedLayer();
+        if (!sel) return;
+        const box = bboxOf(sel), s = scaleNow();
+        g.save();
+        g.strokeStyle = '#38bdf8'; g.lineWidth = 1.6 / s; g.setLineDash([5 / s, 4 / s]);
+        g.strokeRect(box.x - 2 / s, box.y - 2 / s, box.w + 4 / s, box.h + 4 / s);
+        if (!sel.locked) {
+          const hs = 9 / s;
+          g.fillStyle = '#fff'; g.strokeStyle = '#0284c7'; g.setLineDash([]); g.lineWidth = 1.5 / s;
+          g.fillRect(box.x + box.w - hs / 2, box.y + box.h - hs / 2, hs, hs);
+          g.strokeRect(box.x + box.w - hs / 2, box.y + box.h - hs / 2, hs, hs);
+        }
+        g.restore();
+      }
+      function renderCanvas() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.drawImage(state.baseCanvas, 0, 0);
+        for (const l of state.layers) drawLayer(ctx, l);
+        drawSelection(ctx);
+      }
+      function renderExportCanvas() {
+        const out = document.createElement('canvas'); out.width = W; out.height = H;
+        const g = out.getContext('2d');
+        g.drawImage(state.baseCanvas, 0, 0);
+        for (const l of state.layers) drawLayer(g, l);
+        return out;
+      }
+      function layerLabel(l) {
+        const names = { rect: 'Rectangle', ellipse: 'Ellipse', arrow: 'Arrow', line: 'Line', pencil: 'Pencil', highlight: 'Highlighter', text: 'Text', step: `Step ${l.n || 1}`, redact: 'Redact', blur: 'Blur', pixelate: 'Pixelate' };
+        return names[l.type] || l.type;
+      }
+      function renderLayers() {
+        const list = modal.querySelector('#pl-annot-layers');
+        if (!state.layers.length) list.innerHTML = '<div class="pl-annot-empty">No annotations yet.</div>';
+        else list.innerHTML = [...state.layers].reverse().map(l => `<button type="button" class="pl-annot-layer ${l.id === state.selectedId ? 'pl-active' : ''}" data-layer="${l.id}"><span>${U.escHtml(layerLabel(l))}</span><span>${l.locked ? '🔒' : ''}</span></button>`).join('');
+        list.querySelectorAll('[data-layer]').forEach(b => b.addEventListener('click', () => {
+          state.selectedId = Number(b.dataset.layer);
+          renderLayers(); renderCanvas(); syncButtons();
+        }));
+        modal.querySelector('#pl-annot-count').textContent = String(state.layers.length);
+        const sel = selectedLayer();
+        if (sel && sel.type === 'text' && document.activeElement !== textInput) textInput.value = sel.text || 'Label';
+        if (sel && !sel.locked && document.activeElement !== colorInput && sel.type !== 'blur' && sel.type !== 'pixelate') colorInput.value = sel.color || state.color;
+        syncButtons();
+      }
+      function updateToolButtons() {
+        modal.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('pl-btn-primary', b.dataset.tool === state.tool));
+      }
+      function toImage(e) {
+        const r = canvas.getBoundingClientRect();
+        return { x: (e.clientX - r.left) * (W / Math.max(1, r.width)), y: (e.clientY - r.top) * (H / Math.max(1, r.height)) };
+      }
+      function hitLayer(x, y) {
+        const pad = 6 / scaleNow();
+        for (let i = state.layers.length - 1; i >= 0; i--) {
+          const l = state.layers[i];
+          if (l.type === 'step') {
+            if (Math.hypot(x - l.x, y - l.y) <= Math.max(8, l.r) + pad) return l;
+          } else {
+            const b = bboxOf(l);
+            if (x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) return l;
+          }
+        }
+        return null;
+      }
+      function nearHandle(x, y, l) {
+        const b = bboxOf(l), pad = 12 / scaleNow();
+        return Math.abs(x - (b.x + b.w)) <= pad && Math.abs(y - (b.y + b.h)) <= pad;
+      }
+      function moveLayerTo(l, orig, dx, dy) {
+        if (l.points) l.points = orig.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
+        else { l.x = orig.x + dx; l.y = orig.y + dy; }
+      }
+      function resizeLayerTo(l, orig, p) {
+        if (l.type === 'step') { l.r = Math.max(10, Math.hypot(p.x - l.x, p.y - l.y)); return; }
+        if (l.points) {
+          if (l.type === 'line' || l.type === 'arrow') {
+            const pts = orig.points.map(pt => ({ ...pt }));
+            if (pts.length === 1) pts.push({ ...p }); else pts[pts.length - 1] = { x: p.x, y: p.y };
+            l.points = pts; return;
+          }
+          const b = bboxOf(orig);
+          const sx = (p.x - orig.points[0].x) / Math.max(1, (b.x + b.w) - orig.points[0].x || 1);
+          const sy = (p.y - orig.points[0].y) / Math.max(1, (b.y + b.h) - orig.points[0].y || 1);
+          l.points = orig.points.map(pt => ({
+            x: orig.points[0].x + (pt.x - orig.points[0].x) * (Number.isFinite(sx) ? sx : 1),
+            y: orig.points[0].y + (pt.y - orig.points[0].y) * (Number.isFinite(sy) ? sy : 1)
+          }));
+          return;
+        }
+        if (l.type === 'text') {
+          const b = bboxOf(orig);
+          const ratio = Math.max(0.2, (p.x - orig.x) / Math.max(1, b.w));
+          l.fontSize = U.clamp(Math.round((orig.fontSize || 20) * ratio), 8, 240);
+          ensureTextSize(l); return;
+        }
+        l.x = Math.min(orig.x, p.x); l.y = Math.min(orig.y, p.y);
+        l.w = Math.max(4, Math.abs(p.x - orig.x)); l.h = Math.max(4, Math.abs(p.y - orig.y));
+      }
+      function offsetLayer(l, dx, dy) {
+        if (l.points) l.points = l.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
+        else { l.x += dx; l.y += dy; }
+      }
+
+      syncZoom();
+      renderCanvas();
+      renderLayers();
+      updateToolButtons();
+
+      let drag = null;
+      canvas.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const p = toImage(e);
+        const sel = selectedLayer();
+        if (sel && !sel.locked && nearHandle(p.x, p.y, sel)) {
+          beginChange();
+          drag = { mode: 'resize', layer: sel, start: p, orig: JSON.parse(JSON.stringify(sel)) };
+          try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+          return;
+        }
+        const hit = hitLayer(p.x, p.y);
+        if (hit) {
+          state.selectedId = hit.id;
+          if (!hit.locked) {
+            beginChange();
+            drag = { mode: 'move', layer: hit, start: p, orig: JSON.parse(JSON.stringify(hit)) };
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+          }
+          renderLayers(); renderCanvas(); syncButtons();
+          return;
+        }
+        beginChange();
+        const tool = state.tool;
+        const layer = { id: uid(), type: tool, color: ['redact', 'blur', 'pixelate'].includes(tool) ? '#000000' : state.color, width: state.strokeWidth, locked: false };
+        if (tool === 'text') {
+          layer.text = state.textValue || 'Label';
+          layer.x = p.x; layer.y = p.y;
+          layer.fontSize = Math.max(16, state.strokeWidth * 4);
+          layer.color = state.color;
+          ensureTextSize(layer);
+          state.layers.push(layer); state.selectedId = layer.id;
+          renderLayers(); renderCanvas(); syncButtons();
+          status.textContent = 'Text layer added. Edit the Text field to change it.';
+          return;
+        }
+        if (tool === 'step') {
+          layer.type = 'step'; layer.x = p.x; layer.y = p.y;
+          layer.r = Math.max(12, state.strokeWidth * 3);
+          layer.n = state.stepNext++; layer.color = state.color;
+          state.layers.push(layer); state.selectedId = layer.id;
+          renderLayers(); renderCanvas(); syncButtons();
+          return;
+        }
+        if (['line', 'arrow', 'pencil', 'highlight'].includes(tool)) {
+          layer.points = [{ x: p.x, y: p.y }];
+          if (tool === 'highlight') layer.color = state.color;
+        } else {
+          layer.x = p.x; layer.y = p.y; layer.w = 0; layer.h = 0;
+          if (tool === 'blur') layer.blur = 14;
+          if (tool === 'pixelate') layer.block = 14;
+        }
+        state.layers.push(layer); state.selectedId = layer.id;
+        drag = { mode: 'draw', layer, start: p };
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        renderCanvas(); syncButtons();
+      });
+      canvas.addEventListener('pointermove', e => {
+        if (!drag) return;
+        const p = toImage(e);
+        const l = drag.layer;
+        if (drag.mode === 'draw') {
+          if (l.points) {
+            if (l.type === 'pencil' || l.type === 'highlight') {
+              const last = l.points[l.points.length - 1];
+              if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 1.5) l.points.push({ x: p.x, y: p.y });
+            } else {
+              if (l.points.length === 1) l.points.push({ x: p.x, y: p.y }); else l.points[1] = { x: p.x, y: p.y };
+            }
+          } else {
+            l.x = Math.min(drag.start.x, p.x); l.y = Math.min(drag.start.y, p.y);
+            l.w = Math.abs(p.x - drag.start.x); l.h = Math.abs(p.y - drag.start.y);
+          }
+        } else if (drag.mode === 'move') moveLayerTo(l, drag.orig, p.x - drag.start.x, p.y - drag.start.y);
+        else if (drag.mode === 'resize') resizeLayerTo(l, drag.orig, p);
+        renderCanvas();
+      });
+      function endDrag() {
+        if (!drag) return;
+        const d = drag;
+        drag = null;
+        const l = d.layer;
+        if (d.mode === 'draw') {
+          let tooSmall = false;
+          if (l.points) tooSmall = l.type === 'line' || l.type === 'arrow' ? l.points.length < 2 || Math.hypot(l.points[1].x - l.points[0].x, l.points[1].y - l.points[0].y) < 3 : l.points.length < 2;
+          else tooSmall = l.w < 3 || l.h < 3;
+          if (tooSmall) {
+            state.layers = state.layers.filter(x => x !== l);
+            state.selectedId = state.layers.length ? state.layers[state.layers.length - 1].id : null;
+          }
+        }
+        renderLayers(); renderCanvas(); syncButtons();
+      }
+      canvas.addEventListener('pointerup', endDrag);
+      canvas.addEventListener('pointercancel', endDrag);
+
+      modal.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => {
+        state.tool = b.dataset.tool;
+        updateToolButtons();
+        const hints = { redact: 'Redact: drag over sensitive data. Exported pixels are replaced.', blur: 'Blur: drag over sensitive data. Blur is baked into the PNG.', pixelate: 'Pixelate: drag over sensitive data. Mosaic is baked into the PNG.', text: 'Text: click where the label should go, then edit the Text field.', step: 'Step number: click to place the next numbered marker.' };
+        status.textContent = hints[state.tool] || 'Drag on the screenshot to draw.';
+      }));
+      colorInput.addEventListener('change', e => {
+        state.color = e.target.value;
+        const sel = selectedLayer();
+        if (sel && !sel.locked && sel.type !== 'blur' && sel.type !== 'pixelate') {
+          beginChange(); sel.color = state.color; renderCanvas();
+        }
+      });
+      widthInput.addEventListener('change', e => {
+        const val = U.clamp(Number(e.target.value) || 4, 1, 40);
+        widthInput.value = String(val);
+        state.strokeWidth = val;
+        const sel = selectedLayer();
+        if (sel && !sel.locked) {
+          beginChange();
+          if (sel.type === 'text') { sel.fontSize = Math.max(12, val * 4); ensureTextSize(sel); }
+          else if (sel.type === 'step') sel.r = Math.max(10, val * 3);
+          else sel.width = val;
+          renderCanvas();
+        }
+      });
+      textInput.addEventListener('input', e => { state.textValue = e.target.value; });
+      textInput.addEventListener('change', e => {
+        const val = e.target.value || 'Label';
+        state.textValue = val;
+        const sel = selectedLayer();
+        if (sel && sel.type === 'text' && !sel.locked) {
+          beginChange(); sel.text = val; ensureTextSize(sel); renderLayers(); renderCanvas();
+        }
+      });
+      modal.querySelector('#pl-annot-undo').addEventListener('click', undo);
+      modal.querySelector('#pl-annot-redo').addEventListener('click', redo);
+      function undo() {
+        if (!state.history.length) return;
+        state.future.push(JSON.stringify(state.layers));
+        state.layers = JSON.parse(state.history.pop());
+        if (!selectedLayer()) state.selectedId = state.layers.length ? state.layers[state.layers.length - 1].id : null;
+        renderLayers(); renderCanvas(); syncButtons();
+      }
+      function redo() {
+        if (!state.future.length) return;
+        state.history.push(JSON.stringify(state.layers));
+        state.layers = JSON.parse(state.future.pop());
+        if (!selectedLayer()) state.selectedId = state.layers.length ? state.layers[state.layers.length - 1].id : null;
+        renderLayers(); renderCanvas(); syncButtons();
+      }
+      modal.querySelector('#pl-annot-zoom-in').addEventListener('click', () => { state.zoom = U.clamp(state.zoom * 1.25, 0.25, 4); syncZoom(); renderCanvas(); });
+      modal.querySelector('#pl-annot-zoom-out').addEventListener('click', () => { state.zoom = U.clamp(state.zoom / 1.25, 0.25, 4); syncZoom(); renderCanvas(); });
+      modal.querySelector('#pl-annot-fit').addEventListener('click', () => { state.zoom = 1; syncZoom(); renderCanvas(); });
+      function deleteSelected() {
+        const sel = selectedLayer();
+        if (!sel) { status.textContent = 'Select a layer first.'; return; }
+        if (sel.locked) { status.textContent = 'Unlock the layer before deleting it.'; return; }
+        beginChange();
+        state.layers = state.layers.filter(l => l !== sel);
+        state.selectedId = state.layers.length ? state.layers[state.layers.length - 1].id : null;
+        renderLayers(); renderCanvas(); syncButtons();
+      }
+      modal.querySelector('#pl-annot-dup').addEventListener('click', () => {
+        const sel = selectedLayer();
+        if (!sel) { status.textContent = 'Select a layer first.'; return; }
+        beginChange();
+        const copy = JSON.parse(JSON.stringify(sel));
+        copy.id = uid(); copy.locked = false; offsetLayer(copy, 14, 14);
+        state.layers.push(copy); state.selectedId = copy.id;
+        renderLayers(); renderCanvas(); syncButtons();
+      });
+      modal.querySelector('#pl-annot-lock').addEventListener('click', () => {
+        const sel = selectedLayer();
+        if (!sel) { status.textContent = 'Select a layer first.'; return; }
+        beginChange(); sel.locked = !sel.locked;
+        renderLayers(); renderCanvas(); syncButtons();
+      });
+      modal.querySelector('#pl-annot-up').addEventListener('click', () => {
+        const sel = selectedLayer();
+        if (!sel) return;
+        const i = state.layers.indexOf(sel);
+        if (i < state.layers.length - 1) { beginChange(); [state.layers[i], state.layers[i + 1]] = [state.layers[i + 1], state.layers[i]]; renderLayers(); renderCanvas(); }
+      });
+      modal.querySelector('#pl-annot-down').addEventListener('click', () => {
+        const sel = selectedLayer();
+        if (!sel) return;
+        const i = state.layers.indexOf(sel);
+        if (i > 0) { beginChange(); [state.layers[i], state.layers[i - 1]] = [state.layers[i - 1], state.layers[i]]; renderLayers(); renderCanvas(); }
+      });
+      modal.querySelector('#pl-annot-del').addEventListener('click', deleteSelected);
+      async function getExportBlob() {
+        const out = renderExportCanvas();
+        return await new Promise(res => out.toBlob(res, 'image/png'));
+      }
+      modal.querySelector('#pl-annot-copy').addEventListener('click', async () => {
+        try {
+          const blob = await getExportBlob();
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          status.textContent = 'Copied annotated PNG to clipboard.';
+          showToast('Copied annotated PNG');
+        } catch (_) {
+          status.textContent = 'Clipboard write blocked — use Download PNG instead.';
+        }
+      });
+      modal.querySelector('#pl-annot-dl').addEventListener('click', async () => {
+        try {
+          const blob = await getExportBlob();
+          const ok = await U.saveBlob(blob, fileName || 'pixel-lens-screenshot.png');
+          status.textContent = ok ? `Saved ${fileName || 'pixel-lens-screenshot.png'}.` : 'Download failed.';
+          showToast(ok ? `Saved ${fileName || 'pixel-lens-screenshot.png'}` : 'Download failed');
+        } catch (_) {
+          status.textContent = 'Download failed.';
+        }
+      });
+      modal.querySelector('#pl-annot-close').addEventListener('click', closeAnnotator);
+      modal.addEventListener('click', e => { if (e.target === modal) closeAnnotator(); });
+      modal.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAnnotator(); return; }
+        if (U.isTypingTarget(e.target)) return;
+        const mod = e.ctrlKey || e.metaKey;
+        if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+        else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+        else if (e.key === 'Delete' || e.key === 'Backspace') { if (selectedLayer()) { e.preventDefault(); deleteSelected(); } }
+      });
+      modal.querySelector('#pl-annot-close').focus();
+    }
   }
 
   // ── Responsive Mode ────────────────────────────────────────────
@@ -3637,8 +5209,15 @@
       <div class="pl-cap-actions">
         <button class="pl-cap-primary" data-cap-download>Download all</button>
         <button data-cap-figma>Copy for Figma</button>
+        ${screens[0]?.url ? '<button data-cap-annotate>Annotate</button>' : ''}
       </div>`;
     card.querySelector('[data-cap-close]').onclick = () => { card.remove(); if (respCaptureCardEl === card) respCaptureCardEl = null; };
+    card.querySelector('[data-cap-annotate]')?.addEventListener('click', () => {
+      const s = screens[0];
+      if (!s || !s.url) return;
+      const name = `${String(s.label || 'screen').replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-annotated.png`;
+      openAnnotator(s.url, name);
+    });
     card.querySelector('[data-cap-download]').onclick = async () => {
       if (files.length === 1) { await U.saveBlob(files[0].blob, files[0].name); showToast(`Saved ${files[0].name}`); return; }
       await U.saveBlob(await U.buildZip(files), `${location.hostname || 'screens'}-screens.zip`);
@@ -3693,6 +5272,7 @@
 
   function renderResponsive() {
     const baseUrl = S.respUrl || location.href;
+    const bps = scanCssSheetInfo().breakpoints.slice(0, 12);
     frameInspectState = null;
     if (frameMeasureOverlay) { frameMeasureOverlay.remove(); frameMeasureOverlay = null; }
     respStage.style.display = 'flex';
@@ -3718,6 +5298,11 @@
         <button class="pl-btn" id="pl-resp-svg">Copy SVG for Figma</button>
         <button class="pl-btn" id="pl-resp-close" style="margin-left:auto">Close (Esc)</button>
       </div>
+      <div id="pl-resp-bar2">
+        <span id="pl-resp-overflow-summary" role="status">Overflow: checking frames…</span>
+        <span id="pl-resp-bps">${bps.length ? `<span class="pl-resp-bps-label">Breakpoints:</span>${bps.map(b => `<button type="button" class="pl-btn pl-bp-chip" data-resp-bp="${b.px}" title="Add a ${b.px}px device">${b.px}px</button>`).join('')}` : '<span style="color:#64748b">No @media breakpoints detected</span>'}</span>
+        <button type="button" class="pl-btn" id="pl-resp-check-overflow">Recheck overflow</button>
+      </div>
       <div id="pl-resp-body">
         ${S.respDevices.map((d, idx) => `
           <div class="pl-resp-dev">
@@ -3737,7 +5322,85 @@
           </div>`).join('')}
       </div>`;
 
+    const overflowResults = [];
+    function inspectOverflowInfo(fr, d) {
+      try {
+        const doc = fr.contentDocument;
+        const w = fr.contentWindow;
+        if (!doc || !doc.body || !w) return null;
+        const vw = Math.max(1, Number(d.width) || w.innerWidth || 1);
+        const sw = Math.max(doc.documentElement.scrollWidth, doc.body.scrollWidth || 0);
+        const overflow = sw > vw + 5;
+        const offenders = [];
+        if (overflow) {
+          const seen = new Set();
+          const all = doc.body.querySelectorAll('*');
+          for (let i = 0; i < Math.min(all.length, 3500) && offenders.length < 6; i++) {
+            const el = all[i];
+            if (!el || el.matches('script,style,meta,link,template')) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 2 || rect.height < 2) continue;
+            if (rect.right > vw + 2 || rect.left < -2) {
+              const sel = U.selectorOf(el);
+              if (sel && !seen.has(sel)) { seen.add(sel); offenders.push(sel); }
+            }
+          }
+        }
+        return { overflow, scrollWidth: sw, viewportWidth: vw, delta: Math.max(0, sw - vw), offenders };
+      } catch (_) { return null; }
+    }
+    function updateOverflowBadge(fr, info) {
+      const head = fr.closest('.pl-resp-dev')?.querySelector('.pl-resp-dev-head .pl-resp-name');
+      if (!head) return;
+      head.querySelector('.pl-overflow-badge')?.remove();
+      if (info?.overflow) {
+        const badge = document.createElement('span');
+        badge.className = 'pl-overflow-badge';
+        badge.textContent = `Overflow +${info.delta}px`;
+        badge.title = info.offenders.length ? `Overflowing: ${info.offenders.join(', ')}` : `Page is ${info.scrollWidth}px wide in ${info.viewportWidth}px`;
+        badge.style.cursor = 'pointer';
+        badge.addEventListener('click', e => {
+          e.stopPropagation();
+          showToast(info.offenders.length ? `Overflowing: ${info.offenders.slice(0, 3).join(', ')}` : `Page is ${info.scrollWidth}px wide in ${info.viewportWidth}px`, 4600);
+        });
+        head.appendChild(document.createTextNode(' '));
+        head.appendChild(badge);
+      }
+    }
+    function updateOverflowSummary() {
+      const el = respStage.querySelector('#pl-resp-overflow-summary');
+      if (!el) return;
+      const total = S.respDevices.length;
+      const checked = overflowResults.filter(Boolean).length;
+      const bad = overflowResults.filter(x => x?.overflow).length;
+      if (!checked) { el.textContent = 'Overflow: checking frames…'; return; }
+      el.textContent = bad ? `Overflow: ${bad} of ${total} device${total === 1 ? '' : 's'}` : `Overflow: none in ${checked} checked device${checked === 1 ? '' : 's'}`;
+      el.classList.toggle('pl-resp-overflow-bad', bad > 0);
+      el.title = overflowResults.map((x, i) => x ? `${S.respDevices[i]?.name || 'device'}: ${x.overflow ? `+${x.delta}px — ${x.offenders.join(', ')}` : 'ok'}` : '').filter(Boolean).join('\n');
+    }
+    function refreshOverflowFor(fr, d, idx) {
+      if (!fr.isConnected) return;
+      const info = inspectOverflowInfo(fr, d);
+      overflowResults[idx] = info;
+      updateOverflowBadge(fr, info);
+      updateOverflowSummary();
+    }
+    function checkAllOverflow() {
+      [...respStage.querySelectorAll('iframe')].forEach((fr, i) => refreshOverflowFor(fr, S.respDevices[i], i));
+    }
+    window.__plRespOverflow = { check: checkAllOverflow, results: () => overflowResults };
+
     respStage.querySelector('#pl-resp-close').addEventListener('click', closeResponsive);
+    respStage.querySelectorAll('[data-resp-bp]').forEach(btn => btn.addEventListener('click', () => {
+      const w = Number(btn.dataset.respBp);
+      if (!w || S.respDevices.some(d => d.width === w)) { showToast(`${w}px device is already open`); return; }
+      S.respDevices.push({ name: `BP ${w}`, width: w, height: Math.min(1080, Math.max(600, Math.round(w * 0.75))) });
+      renderResponsive();
+    }));
+    respStage.querySelector('#pl-resp-check-overflow')?.addEventListener('click', () => {
+      checkAllOverflow();
+      showToast('Overflow rechecked', 1800);
+    });
     respStage.querySelectorAll('[data-resize]').forEach(handle => {
       const dev = handle.closest('.pl-resp-dev'), wrap = handle.parentElement, fr = wrap.querySelector('iframe');
       const index = [...respStage.querySelectorAll('.pl-resp-dev')].indexOf(dev), d = S.respDevices[index];
@@ -3753,7 +5416,11 @@
         const x = e.clientX, y = e.clientY, w = d.width, h = d.height, axis = handle.dataset.resize;
         handle.setPointerCapture(e.pointerId);
         const move = ev => apply(w + (axis.includes('x') ? (ev.clientX - x) / S.respZoom : 0), h + (axis.includes('y') ? (ev.clientY - y) / S.respZoom : 0));
-        const end = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('lostpointercapture', end); };
+        const end = () => {
+          handle.removeEventListener('pointermove', move);
+          handle.removeEventListener('lostpointercapture', end);
+          setTimeout(() => refreshOverflowFor(fr, S.respDevices[index], index), 120);
+        };
         handle.addEventListener('pointermove', move); handle.addEventListener('lostpointercapture', end);
       });
       handle.addEventListener('keydown', e => {
@@ -4096,11 +5763,8 @@
         try {
           const w = fr.contentWindow;
           const doc = fr.contentDocument;
-          // Overflow warning badge
-          if (doc.documentElement.scrollWidth > S.respDevices[fi].width + 5) {
-            const head = fr.closest('.pl-resp-dev')?.querySelector('.pl-resp-dev-head .pl-resp-name');
-            if (head) head.insertAdjacentHTML('beforeend', ' <span class="pl-overflow-badge">Overflow</span>');
-          }
+          // Overflow checks run after layout settles (and can be re-run manually).
+          setTimeout(() => refreshOverflowFor(fr, S.respDevices[fi], fi), 500);
           // Inspect / measure directly inside a device frame
           doc.addEventListener('click', ev => {
             if (!S.active || S.paused || (S.mode !== 'inspect' && S.mode !== 'measure')) return;
@@ -4180,6 +5844,7 @@
         } catch (_) {}
       });
     });
+    setTimeout(checkAllOverflow, 1800);
   }
 
   // ── Toolbar Clicks & Split Menus ───────────────────────────────
@@ -4264,6 +5929,7 @@
     }
     else if (act === 'responsive') { S.respOpen ? closeResponsive() : openResponsive(); }
     else if (act === 'outlines') { setOutlines(!S.outlineOn); showToast(S.outlineOn ? 'Outlines on (Shift+O)' : 'Outlines off'); }
+    else if (act === 'annotate') { captureForAnnotate(); }
     else if (act === 'help') { openHelpModal(); }
     else if (act === 'sidepanel') { S.panelOpen = !S.panelOpen; renderSidePanel(); }
     else if (act === 'pause') { S.paused = !S.paused; showToast(S.paused ? 'Paused (P)' : 'Resumed (P)'); }
@@ -4291,6 +5957,9 @@
   sidePanel.querySelector('#pl-sp-close').addEventListener('click', () => { S.panelOpen = false; renderSidePanel(); syncToolbar(); });
   sidePanel.querySelectorAll('.pl-sp-tabs button').forEach(b => b.addEventListener('click', () => { S.panelTab = b.dataset.tab; renderSidePanel(); }));
   sidePanel.querySelectorAll('.pl-sp-subtabs button').forEach(b => b.addEventListener('click', () => { S.pageView = b.dataset.pv; renderSidePanel(); }));
+  for (const overlay of [imgPalModal, assetModal, fontModal, xpModal]) {
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.style.display = 'none'; });
+  }
 
   // Side panel resizer
   const resizer = sidePanel.querySelector('#pl-sp-resizer');
@@ -4444,6 +6113,14 @@
   }
 
   function onKeyDown(e) {
+    if (annotateModal && annotateModal.style.display !== 'none') {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAnnotator(); }
+      return;
+    }
+    if (siteModal.style.display === 'flex') {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSiteCapture(); }
+      return;
+    }
     if (!S.active || (U.isTypingTarget(e.target) && e.key !== 'Escape')) return;
     if (U.isOwnUi(e.target) && (e.key === ' ' || e.key === 'Enter')) return;
     if (e.key === 'Escape') {
@@ -4469,6 +6146,7 @@
           else dsModal.style.display = 'none';
           return;
         }
+      if (siteModal.style.display === 'flex') { closeSiteCapture(); return; }
       if (imgPalModal.style.display === 'flex') { imgPalModal.style.display = 'none'; return; }
       if (lgPop.style.display === 'block') { lgPop.style.display = 'none'; return; }
       if (S.respOpen) { closeResponsive(); return; }
@@ -4569,6 +6247,7 @@
     schemaPrompt.style.display = 'none';
     S.respOpen && closeResponsive();
     clearFontTrack();
+    clearColorBlind();
     setOutlines(false);
     clearGuides();
     clearAuditHighlights();
@@ -4596,6 +6275,8 @@
     assetModal.style.display = 'none';
     fontModal.style.display = 'none';
     xpModal.style.display = 'none';
+    closeAnnotator();
+    closeSiteCapture();
     closeFigPopovers();
     paHover.style.display = 'none';
     paSpot.style.display = 'none';
@@ -4611,6 +6292,18 @@
   window.__plResponsiveTest = {
     open(url) { S.active = true; S.respOpen = true; frameInspectState = null; if (url) S.respUrl = new URL(url, location.href).href; renderResponsive(); syncToolbar(); },
     close: closeResponsive
+  };
+  window.__plAnnotatorTest = {
+    open: openAnnotator,
+    close: closeAnnotator,
+    state: () => annotateState
+  };
+  window.__plSiteCaptureTest = {
+    open: openSiteCapture,
+    close: closeSiteCapture,
+    merge: mergeSiteModels,
+    discover: discoverSiteLinks,
+    state: () => S.siteCapture
   };
 
   const onMsg = (msg, sender, reply) => {

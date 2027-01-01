@@ -37,7 +37,8 @@
     }
 
     for (const sh of [...(doc.styleSheets || []), ...(doc.adoptedStyleSheets || [])]) {
-      if (!sh.disabled) walk(readable(sh));
+      const href = sh.href || '';
+      if (!sh.disabled && !/^chrome-extension:\/\//i.test(href)) walk(readable(sh));
     }
     return { base, dark, light };
   }
@@ -78,15 +79,19 @@
         }
       }
     }
-    for (const sh of [...(doc.styleSheets || []), ...(doc.adoptedStyleSheets || [])]) walk(readable(sh));
+    for (const sh of [...(doc.styleSheets || []), ...(doc.adoptedStyleSheets || [])]) {
+      const href = sh.href || '';
+      if (!/^chrome-extension:\/\//i.test(href)) walk(readable(sh));
+    }
     return out.slice(0, 1200);
   }
 
-  function extract() {
-    const vw = window.innerWidth;
-    const bodyCs = getComputedStyle(document.body);
+  function extract(doc = document, win = doc.defaultView || window) {
+    const gcs = el => win.getComputedStyle(el);
+    const vw = win.innerWidth || doc.documentElement.clientWidth || 1440;
+    const bodyCs = gcs(doc.body);
     const bodyBg = U.parseColor(bodyCs.backgroundColor);
-    const rootBg = U.parseColor(getComputedStyle(document.documentElement).backgroundColor);
+    const rootBg = U.parseColor(gcs(doc.documentElement).backgroundColor);
     const rootCanvas = U.blendOver(rootBg || { r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }, rootBg?.a || 0);
     const canvas = U.blendOver(bodyBg || { r: 0, g: 0, b: 0 }, rootCanvas, bodyBg?.a || 0);
     const scheme = U.luminance(canvas) < 0.2 ? 'dark' : 'light';
@@ -98,16 +103,16 @@
     const radiiMap = new Map();
     const shadowsMap = new Map();
     const comps = [];
-    const rules = stateRulesIndex(document);
+    const rules = stateRulesIndex(doc);
 
-    const els = document.body.getElementsByTagName('*');
+    const els = doc.body.getElementsByTagName('*');
     const limit = Math.min(els.length, 5000);
     for (let i = 0; i < limit; i++) {
       const el = els[i];
       if (U.isOwnUi(el)) continue;
       const tag = el.tagName;
       if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|META|LINK)$/.test(tag)) continue;
-      const cs = getComputedStyle(el);
+      const cs = gcs(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) continue;
@@ -227,7 +232,7 @@
 
     // Sections blueprint
     const sections = [];
-    for (const el of document.querySelectorAll('header, nav, main > section, section, footer')) {
+    for (const el of doc.querySelectorAll('header, nav, main > section, section, footer')) {
       if (U.isOwnUi(el) || sections.length >= 16) continue;
       const r = el.getBoundingClientRect();
       if (r.height < 40 || r.width < 120) continue;
@@ -238,17 +243,17 @@
 
     // Icon library detection (10 libraries)
     const iconLibs = new Set();
-    const htmlStr = document.documentElement.className + ' ' + [...document.querySelectorAll('link[href], script[src]')].map(n => n.href || n.src || '').join(' ');
-    if (/lucide/i.test(htmlStr) || document.querySelector('svg.lucide')) iconLibs.add('Lucide');
-    if (/feather/i.test(htmlStr) || document.querySelector('svg.feather')) iconLibs.add('Feather');
-    if (/remixicon|ri-/i.test(htmlStr) || document.querySelector('[class^="ri-"]')) iconLibs.add('Remix Icon');
-    if (/bootstrap-icons|bi-/i.test(htmlStr) || document.querySelector('[class^="bi-"]')) iconLibs.add('Bootstrap Icons');
-    if (/tabler-icons/i.test(htmlStr) || document.querySelector('svg.icon-tabler')) iconLibs.add('Tabler Icons');
-    if (/material-symbols/i.test(htmlStr) || document.querySelector('.material-symbols-outlined')) iconLibs.add('Material Symbols');
-    if (/fontawesome|font-awesome/i.test(htmlStr) || document.querySelector('.fa-solid,.fa-regular')) iconLibs.add('Font Awesome');
+    const htmlStr = doc.documentElement.className + ' ' + [...doc.querySelectorAll('link[href], script[src]')].map(n => n.href || n.src || '').join(' ');
+    if (/lucide/i.test(htmlStr) || doc.querySelector('svg.lucide')) iconLibs.add('Lucide');
+    if (/feather/i.test(htmlStr) || doc.querySelector('svg.feather')) iconLibs.add('Feather');
+    if (/remixicon|ri-/i.test(htmlStr) || doc.querySelector('[class^="ri-"]')) iconLibs.add('Remix Icon');
+    if (/bootstrap-icons|bi-/i.test(htmlStr) || doc.querySelector('[class^="bi-"]')) iconLibs.add('Bootstrap Icons');
+    if (/tabler-icons/i.test(htmlStr) || doc.querySelector('svg.icon-tabler')) iconLibs.add('Tabler Icons');
+    if (/material-symbols/i.test(htmlStr) || doc.querySelector('.material-symbols-outlined')) iconLibs.add('Material Symbols');
+    if (/fontawesome|font-awesome/i.test(htmlStr) || doc.querySelector('.fa-solid,.fa-regular')) iconLibs.add('Font Awesome');
     if (/phosphor/i.test(htmlStr)) iconLibs.add('Phosphor');
     if (/heroicons/i.test(htmlStr)) iconLibs.add('Heroicons');
-    if (/iconify/i.test(htmlStr) || document.querySelector('iconify-icon')) iconLibs.add('Iconify');
+    if (/iconify/i.test(htmlStr) || doc.querySelector('iconify-icon')) iconLibs.add('Iconify');
 
     // Breakpoints & responsive font-size CSS rule replay (768px & 390px)
     const bpMap = new Map();
@@ -272,7 +277,10 @@
         }
       }
     }
-    for (const sh of [...(document.styleSheets || []), ...(document.adoptedStyleSheets || [])]) walkMeta(readable(sh));
+    for (const sh of [...(doc.styleSheets || []), ...(doc.adoptedStyleSheets || [])]) {
+      const href = sh.href || '';
+      if (!/^chrome-extension:\/\//i.test(href)) walkMeta(readable(sh));
+    }
     const breakpoints = [...bpMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([px]) => px).sort((a, b) => a - b);
 
     // Motion & transitions summary
@@ -280,23 +288,24 @@
     for (let i = 0; i < Math.min(els.length, 2000); i++) {
       const el = els[i];
       if (U.isOwnUi(el)) continue;
-      const td = getComputedStyle(el).transitionDuration;
+      const td = gcs(el).transitionDuration;
       if (td && td !== '0s') {
-        const te = getComputedStyle(el).transitionTimingFunction || 'ease';
+        const te = gcs(el).transitionTimingFunction || 'ease';
         const k = `${td} ${te}`.slice(0, 64);
         transitions.set(k, (transitions.get(k) || 0) + 1);
       }
     }
     const motion = [...transitions.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([v]) => v);
-    const liveAnims = (document.getAnimations ? document.getAnimations() : []).length;
+    const liveAnims = (doc.getAnimations ? doc.getAnimations() : []).length;
 
-    const cssVars = collectCssVars(document);
-    const siteName = (document.title || location.hostname).split(/[|–—·]/)[0].trim().slice(0, 48) || location.hostname;
+    const cssVars = collectCssVars(doc);
+    const loc = win.location || location;
+    const siteName = (doc.title || loc.hostname).split(/[|–—·]/)[0].trim().slice(0, 48) || loc.hostname;
 
     return {
       siteName,
-      url: location.href,
-      host: location.hostname,
+      url: loc.href,
+      host: loc.hostname,
       viewport: vw,
       scheme,
       canvasHex: U.toHex(canvas),
@@ -597,5 +606,347 @@
     return { filename, fileCount: files.length, sizeBytes: zip.size };
   }
 
-  window.PLDesign = { extract, markdown, designTokens, exportTokensZip, exportAllDesignZip, _stateRules: stateRulesIndex, version: 3 };
+  function exportKey(s, fallback = 'token') {
+    return String(s || fallback).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || fallback;
+  }
+
+  function rgbToOklch(c) {
+    if (!c) return 'oklch(0% 0 0)';
+    const lin = v => {
+      const x = clamp01(v / 255);
+      return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    };
+    const r = lin(c.r), g = lin(c.g), b = lin(c.b);
+    const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+    const m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
+    const s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
+    const l_ = Math.cbrt(l), m_ = Math.cbrt(m), s_ = Math.cbrt(s);
+    const L = 0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_;
+    const a = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
+    const b_ = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
+    const C = Math.sqrt(a * a + b_ * b_);
+    let H = Math.atan2(b_, a) * 180 / Math.PI;
+    if (H < 0) H += 360;
+    return `oklch(${(L * 100).toFixed(2)}% ${C.toFixed(4)} ${H.toFixed(2)})`;
+  }
+
+  function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+
+  function hexToHslChannels(hex) {
+    const c = U.parseColor(hex);
+    if (!c) return '0 0% 0%';
+    const { h, s, l } = U.rgbToHsl(c);
+    return `${h} ${s}% ${l}%`;
+  }
+
+  function betterTextOn(hex) {
+    const c = U.parseColor(hex);
+    if (!c) return '#FFFFFF';
+    const white = U.contrastRatio({ r: 255, g: 255, b: 255, a: 1 }, c);
+    const black = U.contrastRatio({ r: 0, g: 0, b: 0, a: 1 }, c);
+    return white >= black ? '#FFFFFF' : '#000000';
+  }
+
+  function semanticColors(m) {
+    const palette = m.palette || [];
+    const byRole = role => palette.find(c => c.roles.includes(role));
+    const accent = palette.find(c => {
+      const rgb = U.parseColor(c.hex);
+      return rgb && Math.max(rgb.r, rgb.g, rgb.b) - Math.min(rgb.r, rgb.g, rgb.b) > 35;
+    });
+    const ink = byRole('text') || palette.find(c => U.contrastRatio(U.parseColor(c.hex) || { r: 0, g: 0, b: 0 }, U.parseColor(m.canvasHex) || { r: 255, g: 255, b: 255 }) >= 4.5);
+    const border = byRole('border');
+    const neutral = palette.find(c => {
+      const rgb = U.parseColor(c.hex);
+      if (!rgb) return false;
+      const max = Math.max(rgb.r, rgb.g, rgb.b), min = Math.min(rgb.r, rgb.g, rgb.b);
+      return max - min < 28 && c.hex !== m.canvasHex;
+    });
+    const destructive = palette.find(c => {
+      const rgb = U.parseColor(c.hex);
+      if (!rgb) return false;
+      return rgb.r > rgb.g + 35 && rgb.r > rgb.b + 20;
+    });
+    return {
+      background: m.canvasHex,
+      foreground: ink ? ink.hex : (m.scheme === 'dark' ? '#FFFFFF' : '#000000'),
+      primary: accent ? accent.hex : (ink ? ink.hex : m.canvasHex),
+      'primary-foreground': betterTextOn(accent ? accent.hex : (ink ? ink.hex : m.canvasHex)),
+      secondary: neutral ? neutral.hex : (border ? border.hex : m.canvasHex),
+      'secondary-foreground': betterTextOn(neutral ? neutral.hex : (border ? border.hex : m.canvasHex)),
+      muted: neutral ? neutral.hex : (border ? border.hex : m.canvasHex),
+      'muted-foreground': ink ? ink.hex : (m.scheme === 'dark' ? '#A1A1AA' : '#52525B'),
+      accent: accent ? accent.hex : (ink ? ink.hex : m.canvasHex),
+      'accent-foreground': betterTextOn(accent ? accent.hex : (ink ? ink.hex : m.canvasHex)),
+      border: border ? border.hex : (neutral ? neutral.hex : (ink ? ink.hex : m.canvasHex)),
+      input: border ? border.hex : (neutral ? neutral.hex : (ink ? ink.hex : m.canvasHex)),
+      ring: accent ? accent.hex : (ink ? ink.hex : m.canvasHex),
+      destructive: destructive ? destructive.hex : (accent ? accent.hex : (ink ? ink.hex : m.canvasHex)),
+      'destructive-foreground': betterTextOn(destructive ? destructive.hex : (accent ? accent.hex : (ink ? ink.hex : m.canvasHex)))
+    };
+  }
+
+  function buildDtcg(m, baseTokens) {
+    const t = baseTokens || designTokens(m, 28, 14, 18);
+    const out = {
+      $schema: 'https://design-tokens.github.io/community-group/format/',
+      color: { $type: 'color' },
+      typography: {},
+      spacing: { $type: 'dimension' },
+      radius: { $type: 'dimension' },
+      shadow: { $type: 'string' },
+      breakpoint: { $type: 'dimension' },
+      transition: {}
+    };
+    for (const [name, hex] of Object.entries(t.colors || {})) out.color[exportKey(name, 'color')] = { $value: hex };
+    for (const [name, spec] of Object.entries(t.typography || {})) {
+      const value = { fontFamily: spec.fontFamily, fontSize: spec.fontSize, fontWeight: spec.fontWeight, lineHeight: spec.lineHeight };
+      if (spec.letterSpacing) value.letterSpacing = spec.letterSpacing;
+      out.typography[exportKey(name, 'type')] = { $type: 'typography', $value: value };
+    }
+    for (const [name, val] of Object.entries(t.spacing || {})) out.spacing[exportKey(name, 'space')] = { $value: val };
+    for (const [name, val] of Object.entries(t.rounded || {})) out.radius[exportKey(name, 'radius')] = { $value: val };
+    for (const [i, val] of (m.shadows || []).slice(0, 8).entries()) out.shadow[`shadow-${i + 1}`] = { $value: val };
+    for (const bp of (m.breakpoints || []).slice(0, 12)) out.breakpoint[`bp-${bp}`] = { $value: `${bp}px` };
+    for (const [name, spec] of Object.entries(t.motion || {})) out.transition[exportKey(name, 'transition')] = { $type: 'string', $value: `${spec.duration} ${spec.timingFunction}` };
+    for (const k of ['typography', 'spacing', 'radius', 'shadow', 'breakpoint', 'transition']) {
+      if (Object.keys(out[k]).filter(x => x !== '$type').length === 0) delete out[k];
+    }
+    return out;
+  }
+
+  function buildCssVariables(m, baseTokens) {
+    const t = baseTokens || designTokens(m, 28, 14, 18);
+    const lines = [':root {'];
+    for (const [name, val] of Object.entries(t.colors || {})) lines.push(`  --color-${exportKey(name)}: ${val};`);
+    (m.fonts || []).slice(0, 8).forEach((f, i) => lines.push(`  --font-${i === 0 ? 'body' : `font-${i + 1}`}: ${JSON.stringify(f.name)}, sans-serif;`));
+    for (const [name, val] of Object.entries(t.typography || {})) {
+      const k = exportKey(name, 'type');
+      lines.push(`  --text-${k}: ${val.fontSize};`);
+      lines.push(`  --text-${k}-line-height: ${val.lineHeight};`);
+      lines.push(`  --font-weight-${k}: ${val.fontWeight};`);
+      if (val.letterSpacing) lines.push(`  --tracking-${k}: ${val.letterSpacing};`);
+    }
+    for (const [name, val] of Object.entries(t.spacing || {})) lines.push(`  --${exportKey(name)}: ${val};`);
+    for (const [name, val] of Object.entries(t.rounded || {})) lines.push(`  --radius-${exportKey(name)}: ${val};`);
+    (m.shadows || []).slice(0, 8).forEach((val, i) => lines.push(`  --shadow-${i + 1}: ${val};`));
+    for (const [name, val] of Object.entries(t.motion || {})) lines.push(`  --${exportKey(name)}: ${val.duration} ${val.timingFunction};`);
+    const rawBase = Object.entries((m.cssVars && m.cssVars.base) || {}).filter(([k]) => !/^--(pl-|tw-|sr-)/i.test(k));
+    if (rawBase.length) {
+      lines.push('  /* Original page variables */');
+      for (const [k, v] of rawBase) lines.push(`  ${k}: ${v};`);
+    }
+    lines.push('}');
+    const dark = Object.entries((m.cssVars && m.cssVars.dark) || {});
+    if (dark.length) {
+      lines.push('', '.dark, [data-theme="dark"] {');
+      for (const [k, v] of dark) lines.push(`  ${k}: ${v};`);
+      lines.push('}');
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  function buildTailwind4Theme(m, baseTokens) {
+    const t = baseTokens || designTokens(m, 28, 14, 18);
+    const lines = ['@theme {'];
+    const colorMap = { ...(t.colors || {}), ...semanticColors(m) };
+    for (const [name, val] of Object.entries(colorMap)) {
+      const c = U.parseColor(val);
+      lines.push(`  --color-${exportKey(name)}: ${c ? rgbToOklch(c) : val};`);
+    }
+    (m.fonts || []).slice(0, 8).forEach((f, i) => lines.push(`  --font-${i === 0 ? 'body' : `font-${i + 1}`}: ${JSON.stringify(f.name)}, sans-serif;`));
+    for (const [name, val] of Object.entries(t.typography || {})) {
+      const k = exportKey(name, 'type');
+      lines.push(`  --text-${k}: ${val.fontSize};`);
+      lines.push(`  --text-${k}--line-height: ${val.lineHeight};`);
+      lines.push(`  --text-${k}--font-weight: ${val.fontWeight};`);
+    }
+    for (const [name, val] of Object.entries(t.spacing || {})) lines.push(`  --spacing-${exportKey(name)}: ${val};`);
+    for (const [name, val] of Object.entries(t.rounded || {})) lines.push(`  --radius-${exportKey(name)}: ${val};`);
+    (m.shadows || []).slice(0, 8).forEach((val, i) => lines.push(`  --shadow-${i + 1}: ${val};`));
+    lines.push('}');
+    return lines.join('\n') + '\n';
+  }
+
+  function buildTailwind3Config(m, baseTokens) {
+    const t = baseTokens || designTokens(m, 28, 14, 18);
+    const colors = {};
+    for (const [name, val] of Object.entries({ ...(t.colors || {}), ...semanticColors(m) })) colors[exportKey(name)] = val;
+    const fontFamily = {};
+    (m.fonts || []).slice(0, 8).forEach((f, i) => { fontFamily[i === 0 ? 'body' : `font-${i + 1}`] = [f.name, 'sans-serif']; });
+    const fontSize = {};
+    for (const [name, val] of Object.entries(t.typography || {})) {
+      const k = exportKey(name, 'type');
+      fontSize[k] = [val.fontSize, { lineHeight: val.lineHeight, fontWeight: String(val.fontWeight) }];
+    }
+    const spacing = {};
+    for (const [name, val] of Object.entries(t.spacing || {})) spacing[exportKey(name).replace(/^space-/, '')] = val;
+    const borderRadius = {};
+    for (const [name, val] of Object.entries(t.rounded || {})) borderRadius[exportKey(name).replace(/^radius-(?:\d+-)?/, '') || exportKey(name)] = val;
+    const boxShadow = {};
+    (m.shadows || []).slice(0, 8).forEach((val, i) => { boxShadow[String(i + 1)] = val; });
+    const config = { theme: { extend: { colors, fontFamily, fontSize, spacing, borderRadius, boxShadow } } };
+    return `/** @type {import('tailwindcss').Config} */\nmodule.exports = ${JSON.stringify(config, null, 2)};\n`;
+  }
+
+  function buildScss(m, baseTokens) {
+    const t = baseTokens || designTokens(m, 28, 14, 18);
+    const lines = ['// Design tokens measured by PixelLens from ' + m.host];
+    for (const [name, val] of Object.entries({ ...(t.colors || {}), ...semanticColors(m) })) lines.push(`$color-${exportKey(name)}: ${val};`);
+    (m.fonts || []).slice(0, 8).forEach((f, i) => lines.push(`$font-${i === 0 ? 'body' : `font-${i + 1}`}: ${JSON.stringify(f.name)}, sans-serif;`));
+    for (const [name, val] of Object.entries(t.typography || {})) {
+      const k = exportKey(name, 'type');
+      lines.push(`$text-${k}: ${val.fontSize};`);
+      lines.push(`$text-${k}-line-height: ${val.lineHeight};`);
+      lines.push(`$font-weight-${k}: ${val.fontWeight};`);
+    }
+    for (const [name, val] of Object.entries(t.spacing || {})) lines.push(`$${exportKey(name).replace(/^space-/, 'space-')}: ${val};`);
+    for (const [name, val] of Object.entries(t.rounded || {})) lines.push(`$radius-${exportKey(name).replace(/^radius-/, '')}: ${val};`);
+    (m.shadows || []).slice(0, 8).forEach((val, i) => lines.push(`$shadow-${i + 1}: ${val};`));
+    for (const [name, val] of Object.entries(t.motion || {})) lines.push(`$${exportKey(name)}: ${val.duration} ${val.timingFunction};`);
+    return lines.join('\n') + '\n';
+  }
+
+  function buildTypeScriptTokens(m, baseTokens) {
+    const t = baseTokens || designTokens(m, 28, 14, 18);
+    const semantic = semanticColors(m);
+    const out = {
+      meta: { name: m.siteName, host: m.host, url: m.url, scheme: m.scheme, viewport: m.viewport },
+      colors: { ...(t.colors || {}), ...semantic },
+      typography: t.typography || {},
+      spacing: t.spacing || {},
+      radius: t.rounded || {},
+      shadows: m.shadows || [],
+      breakpoints: m.breakpoints || [],
+      motion: t.motion || {},
+      components: t.components || {}
+    };
+    return `// Generated by PixelLens from ${m.url}\nexport const tokens = ${JSON.stringify(out, null, 2)} as const;\n\nexport type DesignTokens = typeof tokens;\nexport default tokens;\n`;
+  }
+
+  function buildShadcnTheme(m, baseTokens) {
+    const t = baseTokens || designTokens(m, 28, 14, 18);
+    const s = semanticColors(m);
+    const radiusRaw = (m.radii || []).find(r => r > 0 && r < 9999);
+    const radius = radiusRaw ? `${Math.min(0.75, Math.max(0.125, radiusRaw / 16)).toFixed(3)}rem` : '0.5rem';
+    const vars = ['background', 'foreground', 'card', 'card-foreground', 'popover', 'popover-foreground', 'primary', 'primary-foreground', 'secondary', 'secondary-foreground', 'muted', 'muted-foreground', 'accent', 'accent-foreground', 'destructive', 'destructive-foreground', 'border', 'input', 'ring'];
+    const lines = [':root {'];
+    for (const name of vars) {
+      let val = s[name];
+      if (name === 'card' || name === 'popover') val = s.background;
+      if (name === 'card-foreground' || name === 'popover-foreground') val = s.foreground;
+      lines.push(`  --${name}: ${hexToHslChannels(val)};`);
+    }
+    lines.push(`  --radius: ${radius};`);
+    lines.push('  --font-sans: ' + JSON.stringify((m.fonts && m.fonts[0] && m.fonts[0].name) || 'system-ui') + ', sans-serif;');
+    lines.push('}');
+    return lines.join('\n') + '\n';
+  }
+
+  function buildAgentsMd(m, md) {
+    const tokens = designTokens(m, 28, 14, 18);
+    const semantic = semanticColors(m);
+    const pal = m.palette.slice(0, 12);
+    const ty = m.typeScale.slice(0, 8);
+    const lines = [
+      `# AGENTS.md — PixelLens design handoff`,
+      '',
+      `Project: **${m.siteName}** (${m.url})`,
+      `Measured locally on ${m.viewport}px viewport in ${m.scheme} mode.`,
+      '',
+      '## Required design rules',
+      '- Read `DESIGN.md` before changing UI code.',
+      '- Use only the measured colors, type sizes, spacing, radii, and shadows below. Do not invent arbitrary values.',
+      '- Match the measured component states (hover, focus, active, disabled) and keep focus-visible styles.',
+      '- Preserve >= 4.5:1 body text contrast and respect `prefers-reduced-motion: reduce`.',
+      '- Check layouts at 1440px, 768px, and 390px with zero horizontal overflow.',
+      '',
+      '## Semantic colors',
+      '| Role | Value |',
+      '| :--- | :--- |',
+      ...['background', 'foreground', 'primary', 'primary-foreground', 'secondary', 'muted', 'muted-foreground', 'border', 'destructive'].map(k => `| \`${k}\` | \`${semantic[k]}\` |`),
+      '',
+      '## Measured palette',
+      '| Name | Hex | Roles | Uses |',
+      '| :--- | :--- | :--- | ---: |',
+      ...pal.map(c => `| \`${c.name}\` | \`${c.hex}\` | ${c.roles.join(', ')} | ${c.count} |`),
+      '',
+      '## Typography',
+      ...m.fonts.map(f => `- **${f.name}** — weights: ${f.weights.join(', ')}`),
+      '',
+      '| Role | Family | Size | Weight | Line Height |',
+      '| :--- | :--- | ---: | ---: | ---: |',
+      ...ty.map(t => `| \`${t.role}\` | ${t.fam} | ${t.size}px | ${t.weight} | ${t.lh}px |`),
+      '',
+      `## Spacing & layout`,
+      `- Grid base: ${m.gridBase ? `${m.gridBase}px` : 'free-form'}`,
+      `- Spacing scale: ${m.spacing.join(', ') || 'none'}`,
+      `- Radius scale: ${m.radii.map(r => r === 9999 ? 'full' : `${r}px`).join(', ') || 'none'}`,
+      ...(m.breakpoints.length ? [`- Breakpoints: ${m.breakpoints.map(b => `${b}px`).join(', ')}`] : []),
+      ...(m.iconLibs.length ? [`- Icon libraries: ${m.iconLibs.join(', ')}`] : []),
+      '',
+      '## Component rules',
+      ...(m.comps.length ? m.comps.slice(0, 10).map(c => `- **${c.kind}** (${c.label || 'control'}): height \`${c.height}px\`, bg \`${c.bg}\`, text \`${c.color}\`, radius \`${c.radius}\`, type \`${c.fontSize}/${c.fontWeight}\`${Object.keys(c.states).length ? `; states: ${Object.keys(c.states).join(', ')}` : ''}`) : ['- No interactive component candidates detected.']),
+      '',
+      '## Token summary',
+      '```json',
+      JSON.stringify(tokens, null, 2),
+      '```',
+      '',
+      'When unsure, copy values from `DESIGN.md` instead of approximating.'
+    ];
+    return lines.join('\n') + '\n';
+  }
+
+  function buildAiPrompt(m, md) {
+    const semantic = semanticColors(m);
+    const pal = m.palette.slice(0, 10);
+    const ty = m.typeScale.slice(0, 6);
+    const lines = [
+      `Build a production UI that visually matches **${m.siteName}** (${m.host}) using the measured design system below.`,
+      '',
+      'Rules:',
+      '1. Use the measured colors, typography, spacing, radii, and shadows — do not invent replacement values.',
+      '2. Reproduce interactive states (hover, focus, active, disabled) and keep accessible focus-visible outlines.',
+      '3. Keep body text contrast >= 4.5:1 and respect prefers-reduced-motion.',
+      '4. Verify responsive behavior at 1440px, 768px, and 390px with no horizontal overflow.',
+      '',
+      'Palette:',
+      ...pal.map(c => `- ${c.name}: ${c.hex} (${c.roles.join(', ')})`),
+      '',
+      'Semantic mapping:',
+      ...Object.entries(semantic).slice(0, 12).map(([k, v]) => `- ${k}: ${v}`),
+      '',
+      'Typography:',
+      ...m.fonts.map(f => `- ${f.name} (weights ${f.weights.join(', ')})`),
+      ...ty.map(t => `- ${t.role}: ${t.fam} ${t.size}px / ${t.weight} / ${t.lh}px`),
+      '',
+      `Layout: grid ${m.gridBase ? m.gridBase + 'px' : 'free-form'}; spacing ${m.spacing.join(', ')}; radii ${m.radii.map(r => r === 9999 ? 'full' : r + 'px').join(', ')}${m.breakpoints.length ? `; breakpoints ${m.breakpoints.join(', ')}px` : ''}.`,
+      '',
+      'Component examples:',
+      ...(m.comps.length ? m.comps.slice(0, 8).map(c => `- ${c.kind} (${c.label || 'control'}): bg ${c.bg}, text ${c.color}, height ${c.height}px, radius ${c.radius}, type ${c.fontSize}/${c.fontWeight}${Object.keys(c.states).length ? `, states ${Object.keys(c.states).join('/')}` : ''}`) : ['- none detected']),
+      '',
+      'Use `DESIGN.md` in the repository as the source of truth for full details.'
+    ];
+    return lines.join('\n') + '\n';
+  }
+
+  function exportFormats(m, md, tokens) {
+    const baseTokens = tokens || designTokens(m, 28, 14, 18);
+    const fullMd = md || markdown(m);
+    const mkFile = (label, file, mime, text) => ({ label, file, mime, text });
+    return {
+      agents: mkFile('AGENTS.md', 'AGENTS.md', 'text/markdown;charset=utf-8', buildAgentsMd(m, fullMd)),
+      prompt: mkFile('AI Build Prompt', 'design-prompt.md', 'text/markdown;charset=utf-8', buildAiPrompt(m, fullMd)),
+      dtcg: mkFile('W3C DTCG JSON', 'design-tokens.dtcg.json', 'application/json', JSON.stringify(buildDtcg(m, baseTokens), null, 2) + '\n'),
+      css: mkFile('CSS Variables', 'tokens.css', 'text/css;charset=utf-8', buildCssVariables(m, baseTokens)),
+      tailwind4: mkFile('Tailwind v4 @theme (OKLCH)', 'tailwind.theme.css', 'text/css;charset=utf-8', buildTailwind4Theme(m, baseTokens)),
+      tailwind3: mkFile('Tailwind v3 config', 'tailwind.config.js', 'application/javascript;charset=utf-8', buildTailwind3Config(m, baseTokens)),
+      scss: mkFile('SCSS Variables', '_tokens.scss', 'text/x-scss;charset=utf-8', buildScss(m, baseTokens)),
+      ts: mkFile('TypeScript Tokens', 'tokens.ts', 'text/typescript;charset=utf-8', buildTypeScriptTokens(m, baseTokens)),
+      shadcn: mkFile('shadcn/ui Theme', 'shadcn-theme.css', 'text/css;charset=utf-8', buildShadcnTheme(m, baseTokens))
+    };
+  }
+
+  window.PLDesign = { extract, markdown, designTokens, exportTokensZip, exportAllDesignZip, exportFormats, _stateRules: stateRulesIndex, version: 4 };
 })();

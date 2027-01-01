@@ -515,6 +515,169 @@ window.chrome = {
     modal.querySelector('#pl-ds-close').click();
   } catch (e) { check('design_md_preview_tabs', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
+  // Release 2 Phase 1: expanded exports, accessibility audit, screenshot annotator
+  try {
+    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
+    document.querySelector('#pl-sidepanel [data-pv="colors"]').click();
+    document.getElementById('pl-open-dmd').click();
+    const modal = document.getElementById('pl-ds-modal');
+    const model = window.PLDesign.extract();
+    const md = window.PLDesign.markdown(model);
+    const formats = window.PLDesign.exportFormats(model, md);
+    check('design_export_formats_engine', () => assert(
+      ['agents', 'prompt', 'dtcg', 'css', 'tailwind4', 'tailwind3', 'scss', 'ts', 'shadcn'].every(k => formats[k] && formats[k].text.length > 50) &&
+      /\$schema/.test(formats.dtcg.text) && /@theme/.test(formats.tailwind4.text) && /oklch\(/.test(formats.tailwind4.text) &&
+      /export const tokens/.test(formats.ts.text) && /--background:/.test(formats.shadcn.text) &&
+      /Read `DESIGN\.md`/.test(formats.agents.text) && /Build a production UI/.test(formats.prompt.text),
+      `keys=${Object.keys(formats).join(',')}, agents=${formats.agents?.text?.length || 0}`));
+    modal.querySelector('[data-design-tab="exports"]').click();
+    const fmtSel = modal.querySelector('#pl-export-fmt');
+    fmtSel.value = 'tailwind4';
+    fmtSel.dispatchEvent(new Event('change', { bubbles: true }));
+    const previewEl = modal.querySelector('.pl-design-preview');
+    check('design_export_modal_ui', () => assert(!!fmtSel && /@theme/.test(previewEl.textContent) && /oklch\(/.test(previewEl.textContent) && /local only/.test(previewEl.textContent), `fmt=${fmtSel.value}`));
+    modal.querySelector('#pl-ds-close').click();
+  } catch (e) { check('design_export_formats_engine', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  try {
+    const auditFixture = document.createElement('div');
+    auditFixture.id = 'a11y-fixture';
+    auditFixture.innerHTML = `<h3>Jumped heading</h3><img id="a11y-img" width="20" height="20" src="${__shotUrl}"><input id="a11y-input" placeholder="no label"><button id="a11y-small" style="width:24px;height:24px"></button><div role="img" id="a11y-roleimg"></div>`;
+    document.body.append(auditFixture);
+    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
+    document.querySelector('#pl-sidepanel [data-pv="a11y"]').click();
+    await waitFor(() => !!document.querySelector('.pl-a11y-score'), 5000);
+    const a11yText = document.getElementById('pl-sp-body').textContent;
+    check('a11y_scan_and_ui', () => assert(/Accessibility audit/.test(a11yText) && /Alt text/.test(a11yText) && /Form labels/.test(a11yText) && /Touch targets/.test(a11yText) && /Image is missing an alt attribute/.test(a11yText) && /Form field has no accessible label/.test(a11yText) && /Touch target is/.test(a11yText), `len=${a11yText.length}`));
+    document.querySelector('[data-cb="deuteranopia"]').click();
+    const filtered = document.body.style.filter.includes('pl-cb-deuteranopia');
+    document.querySelector('[data-cb="normal"]').click();
+    check('a11y_color_vision_toggle', () => assert(filtered && !document.body.style.filter, `filter=${document.body.style.filter}`));
+    document.getElementById('pl-a11y-taborder').click();
+    const boxes = document.querySelectorAll('.pl-a11y-numbox').length;
+    document.getElementById('pl-a11y-taborder').click();
+    check('a11y_tab_order_overlay', () => assert(boxes > 0 && document.querySelectorAll('.pl-a11y-numbox').length === 0, `boxes=${boxes}`));
+    const copyFn = PLUtils.copyText;
+    let copiedReport = '';
+    PLUtils.copyText = async t => { copiedReport = String(t); return true; };
+    try {
+      document.getElementById('pl-a11y-fmt').value = 'md';
+      document.getElementById('pl-a11y-copy').click();
+      await waitFor(() => copiedReport.length > 0, 2000);
+      check('a11y_report_export', () => assert(/^# Accessibility Audit/.test(copiedReport) && /Image is missing an alt attribute/.test(copiedReport) && /Form field has no accessible label/.test(copiedReport), `bytes=${copiedReport.length}`));
+    } finally { PLUtils.copyText = copyFn; }
+    auditFixture.remove();
+  } catch (e) { check('a11y_scan_and_ui', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  try {
+    document.querySelector('#pl-sidepanel [data-pv="overview"]').click();
+    const base = document.createElement('canvas'); base.width = 200; base.height = 100;
+    const bg = base.getContext('2d'); bg.fillStyle = '#ffffff'; bg.fillRect(0, 0, 200, 100);
+    const opened = await window.__plAnnotatorTest.open(base.toDataURL('image/png'), 'selftest-annotated.png');
+    const modal = document.getElementById('pl-annot-modal');
+    const canvas = document.getElementById('pl-annot-canvas');
+    modal.querySelector('[data-tool="redact"]').click();
+    const r = canvas.getBoundingClientRect();
+    const pt = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: r.left + (x / 200) * r.width, clientY: r.top + (y / 100) * r.height }));
+    pt('pointerdown', 50, 30); pt('pointermove', 150, 70); pt('pointerup', 150, 70);
+    const state = window.__plAnnotatorTest.state();
+    check('annotator_redact_layer', () => assert(opened && !!modal && state.layers.length === 1 && state.layers[0].type === 'redact' && /Redact/.test(modal.querySelector('#pl-annot-layers').textContent), `layers=${state.layers.length}`));
+    const save = PLUtils.saveBlob;
+    let savedBlob = null, savedName = '';
+    PLUtils.saveBlob = async (blob, name) => { savedBlob = blob; savedName = name; return true; };
+    try {
+      modal.querySelector('#pl-annot-dl').click();
+      await waitFor(() => !!savedBlob, 3000);
+      let center = [0, 0, 0, 0], corner = [0, 0, 0, 0];
+      if (savedBlob) {
+        const bmp = await createImageBitmap(savedBlob);
+        const oc = document.createElement('canvas'); oc.width = bmp.width; oc.height = bmp.height;
+        const og = oc.getContext('2d'); og.drawImage(bmp, 0, 0);
+        center = [...og.getImageData(100, 50, 1, 1).data];
+        corner = [...og.getImageData(10, 10, 1, 1).data];
+      }
+      check('annotator_redaction_baked', () => assert(!!savedBlob && savedName === 'selftest-annotated.png' && center[0] < 20 && center[1] < 20 && corner[0] > 240, `center=${center.join(',')}, corner=${corner.join(',')}`));
+    } finally { PLUtils.saveBlob = save; }
+    modal.querySelector('#pl-annot-undo').click();
+    const undone = window.__plAnnotatorTest.state().layers.length;
+    modal.querySelector('#pl-annot-redo').click();
+    const redone = window.__plAnnotatorTest.state().layers.length;
+    check('annotator_undo_redo', () => assert(undone === 0 && redone === 1, `undo=${undone}, redo=${redone}`));
+    document.getElementById('pl-annot-close').click();
+  } catch (e) { check('annotator_redact_layer', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // Phase 2: CSS panel, breakpoints, multi-page site capture, responsive overflow
+  try {
+    const st = document.createElement('style');
+    st.id = 'css-test-style';
+    st.textContent = ':root { --selftest-brand: #123456; } @media (min-width: 777px) { #fixture { padding: 12px; } }';
+    document.head.appendChild(st);
+    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
+    document.querySelector('#pl-sidepanel [data-pv="css"]').click();
+    await waitFor(() => !!document.querySelector('#pl-css-copy-vars') || !!document.querySelector('.pl-stat-row'), 4000);
+    const cssText = document.getElementById('pl-sp-body').textContent;
+    const varRows = document.querySelectorAll('.pl-var-row').length;
+    check('page_css_panel_vars_breakpoints', () => assert(/Stylesheet overview/.test(cssText) && /CSS Variables/.test(cssText) && /\u2265777px/.test(cssText) && /--selftest-brand/.test(cssText) && varRows > 0, `vars=${varRows}, text=${cssText.slice(0, 160)}`));
+    st.remove();
+  } catch (e) { check('page_css_panel_vars_breakpoints', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = '/tests/site-fixture-a.html';
+    anchor.textContent = 'fixture link';
+    document.body.appendChild(anchor);
+    const links = window.__plSiteCaptureTest.discover();
+    anchor.remove();
+    const iframes = [];
+    const loadDoc = url => new Promise((resolve, reject) => {
+      const fr = document.createElement('iframe');
+      fr.style.cssText = 'position:fixed;left:-12000px;top:0;width:1200px;height:800px;border:0;opacity:0';
+      fr.onload = () => resolve(fr);
+      fr.onerror = () => reject(new Error('iframe load failed'));
+      fr.src = url;
+      document.body.appendChild(fr);
+      iframes.push(fr);
+    });
+    const fa = await loadDoc('/tests/site-fixture-a.html');
+    const fb = await loadDoc('/tests/site-fixture-b.html');
+    await new Promise(r => setTimeout(r, 350));
+    const ma = window.PLDesign.extract(fa.contentDocument, fa.contentWindow);
+    const mb = window.PLDesign.extract(fb.contentDocument, fb.contentWindow);
+    const merged = window.__plSiteCaptureTest.merge([{ url: fa.src, model: ma }, { url: fb.src, model: mb }]);
+    const mergedHexes = merged.palette.map(c => c.hex);
+    const bp = merged.breakpoints || [];
+    check('site_capture_extract_and_merge', () => assert(
+      links.some(u => u.includes('/tests/site-fixture-a.html')) && ma.palette.length > 0 && mb.palette.length > 0 &&
+      merged.palette.length >= 2 && merged.fonts.length >= 1 && merged.typeScale.length >= 2 &&
+      bp.includes(768) && bp.includes(900) && /--brand/.test(Object.keys(merged.cssVars.base).join(' ')) && /--accent/.test(Object.keys(merged.cssVars.base).join(' ')) &&
+      merged.pages.length === 2,
+      `palette=${merged.palette.length}, bps=${bp.join(',')}, fonts=${merged.fonts.length}, colors=${mergedHexes.slice(0, 5).join(',')}, links=${links.length}`));
+    iframes.forEach(f => f.remove());
+    window.__plSiteCaptureTest.open();
+    const modal = document.getElementById('pl-site-modal');
+    await waitFor(() => !!document.getElementById('pl-site-start'), 2000);
+    check('site_capture_modal_ui', () => assert(modal.style.display === 'flex' && !!document.getElementById('pl-site-max') && !!document.getElementById('pl-site-urls') && /Start scan/.test(modal.textContent), 'form rendered'));
+    window.__plSiteCaptureTest.close();
+  } catch (e) { check('site_capture_extract_and_merge', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  try {
+    window.__plResponsiveTest.open('/tests/responsive-fixture.html');
+    await waitFor(() => document.querySelectorAll('#pl-resp-body iframe').length >= 3 && !!window.__plRespOverflow, 6000);
+    const fr0 = document.querySelector('#pl-resp-body iframe');
+    await new Promise(r => setTimeout(r, 500));
+    const wide = fr0.contentDocument.createElement('div');
+    wide.id = 'overflow-probe';
+    wide.style.cssText = 'width:2400px;height:12px;background:red';
+    fr0.contentDocument.body.appendChild(wide);
+    window.__plRespOverflow.check();
+    await new Promise(r => setTimeout(r, 300));
+    const summary = document.getElementById('pl-resp-overflow-summary').textContent;
+    const badge = document.querySelector('.pl-overflow-badge');
+    const results = window.__plRespOverflow.results();
+    check('responsive_overflow_check', () => assert(results.some(r => r && r.overflow && r.offenders.some(s => s.includes('#overflow-probe'))) && /Overflow: \d+ of \d+ device/.test(summary) && !!badge && /Overflow \+/.test(badge.textContent), `summary=${summary}, badge=${badge ? badge.textContent : 'none'}`));
+    window.__plResponsiveTest.close();
+  } catch (e) { check('responsive_overflow_check', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
   const failed = results.filter(r => !r.ok).length;
   document.getElementById('pl-selftest-results').innerHTML = results.map(r =>
     `<div class="${r.ok ? 'pass' : 'fail'}">${r.ok ? 'PASS' : 'FAIL'} ${r.name}<br><small>${r.detail.replace(/</g, '&lt;')}</small></div>`).join('') +

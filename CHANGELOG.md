@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — current source (not yet in the v1.0.0 release ZIP)
+
+- **Uniform UI:** Side Panel, `DESIGN.md`/Exports, Help, Image Palette, Font Details, Asset Preview, Live Export Preview, Screenshot Annotator, and Site Capture now share one right-side sheet pattern with consistent animation, backdrop close, and Esc handling.
+- **Accessibility Audit (`Page → A11y`):** score card, contrast, alt text, heading hierarchy, form labels, control names, touch targets, landmarks/ARIA basics, tab-order overlay, color-vision simulation, and Markdown/JSON/HTML report export.
+- **Screenshot Annotator & Redaction:** rectangle, ellipse, arrow, line, pencil, highlighter, text, step numbers, redact/blur/pixelate, layers, undo/redo, zoom, Copy PNG / Download PNG.
+- **Expanded Exports:** `AGENTS.md`, AI Build Prompt, W3C DTCG JSON, CSS variables, Tailwind v4 `@theme` (OKLCH), Tailwind v3 config, SCSS, TypeScript tokens, shadcn/ui theme.
+- **CSS variables, rules & breakpoints (`Page → CSS`):** stylesheet overview, breakpoint chips, Base/Light/Dark CSS custom properties with search/copy, matched rules for selected element, current viewport overflow summary.
+- **Responsive overflow checks:** breakpoint quick-add chips, per-device overflow badges with offending selectors, overflow summary, Recheck overflow button.
+- **Multi-page Site Capture:** same-origin page scanning in a hidden frame, link/sitemap/extra URL discovery, merged design tokens/model, unified DESIGN.md, AGENTS.md, JSON/CSV reports, and All Design ZIP export.
+
 ## Release 1 — v1.0.0
 
 First downloadable PixelLens release. The release archive (`releases/PixelLens-v1.0.0.zip`) contains the Chrome extension, the companion Figma plugin, the optional local bridge, and the docs.

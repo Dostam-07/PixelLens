@@ -4,7 +4,7 @@
 
 # PixelLens
 
-**Inspect any website. Measure spacing like Figma. Audit colors & off-grid layouts. Export code & `DESIGN.md`. Copy live pages, screenshots, or localhost apps straight into Figma Auto Layout.**
+**Inspect any website. Measure spacing like Figma. Audit colors, accessibility & off-grid layouts. Extract CSS variables, breakpoints & multi-page design systems. Export code, `DESIGN.md`, `AGENTS.md` & tokens. Copy live pages, screenshots, or localhost apps straight into Figma Auto Layout.**
 
 Open-source, zero-dependency, zero-telemetry Chrome Extension (MV3) + companion Figma Plugin (with Image → Auto Layout) + optional local bridge.
 
@@ -29,6 +29,8 @@ Open-source, zero-dependency, zero-telemetry Chrome Extension (MV3) + companion 
 
 The ZIP contains the Chrome extension (`extension/`), companion Figma plugin (`figma-plugin/`), optional local bridge (`bridge/`), README, LICENSE and CHANGELOG.
 
+> **Note:** The published `v1.0.0` ZIP is the Release 1 baseline. The newer **Accessibility Audit, CSS & Breakpoints panel, Multi-page Site Capture, Screenshot Annotator, expanded Exports and unified right-side sheets** described below are in the current source for testing and are not in the `v1.0.0` archive yet.
+
 1. Download and unzip the package.
 2. Open `chrome://extensions` in Chrome, Edge, Brave, Arc or Vivaldi, enable **Developer mode**, click **Load unpacked**, and select the **`extension/`** folder.
 3. Pin **PixelLens** and press **`Alt+R`** (or click the icon) on any webpage.
@@ -43,6 +45,91 @@ Precision OLED dark-glass dock with zero overflow, tactile control hierarchy, a 
 
 <p align="center">
   <img src="assets/dock-redesign.png" alt="PixelLens redesigned bottom dock with drag grip, Desktop selector, Select element, luminous lavender Copy page to Figma CTA, overflow button flush inside border, live viewport chip, single-row Tools bar, Measure sub-strip, and hint pill" width="76%" />
+</p>
+
+---
+
+## What's New — Current Source Tour
+
+All secondary surfaces now use the **same right-side sheet pattern** as the Side Panel — no more mixed centered popups, right drawers and floating dialogs. Every sheet slides from the right, closes with `Esc` or a backdrop click, and keeps the same header/action layout.
+
+<p align="center">
+  <img src="assets/demo.gif" alt="PixelLens feature tour showing Accessibility Audit, CSS panel, Exports sheet, Screenshot Annotator, Site Capture results, and Responsive overflow checks" width="90%" />
+  <br /><sub><b>Feature tour</b> — Accessibility Audit → CSS panel → Exports → Annotator → Site Capture → Responsive overflow</sub>
+</p>
+
+### Accessibility Audit (`Page → A11y`)
+
+- Score card with error/warning counts and category chips
+- Checks: contrast, alt text, heading hierarchy, form labels, control names, touch targets (44×44px), landmarks/ARIA basics, positive tabindex and focusable `aria-hidden` elements
+- Click a finding to scroll + highlight the element
+- **Show tab order** overlay with numbered markers
+- Live color-vision simulation: Protanopia, Deuteranopia, Tritanopia, Achromatopsia
+- Export report as Markdown, JSON or HTML
+
+<p align="center">
+  <img src="assets/qa-a11y-audit.png" alt="PixelLens Accessibility Audit panel showing score, contrast/alt/touch findings, tab order button and color vision controls" width="100%" />
+</p>
+
+### CSS Variables, Rules & Breakpoints (`Page → CSS`)
+
+- Stylesheet overview: rules, `@media`, `@font-face`, keyframes, current viewport overflow
+- Extracted breakpoints with clickable `≥` / `≤` chips that open Responsive at that width
+- CSS custom properties grouped into Base / Light overrides / Dark overrides, with resolved values, color swatches, filter search and click-to-copy `var(--name)`
+- Matched stylesheet rules for the selected element + Copy CSS
+
+<p align="center">
+  <img src="assets/qa-css-panel.png" alt="PixelLens CSS panel showing stylesheet overview, breakpoint chips, CSS variables with swatches and matched rules" width="100%" />
+</p>
+
+### Responsive Mode — Breakpoints & Overflow Checks
+
+- Second toolbar lists detected page breakpoints — click a chip to add a device at that width
+- Overflow summary across devices + per-device `Overflow +Npx` badges with offending selectors
+- **Recheck overflow** button and automatic checks after frame loads/resizes
+
+<p align="center">
+  <img src="assets/qa-responsive-overflow.png" alt="PixelLens Responsive Mode with breakpoint chips, overflow summary and red overflow badges on Phone and Tablet devices" width="100%" />
+</p>
+
+### Screenshot Annotator & Redaction
+
+- Open from **Tools → Annotate**, `⋯ → Annotate screenshot`, or responsive capture results
+- Tools: Rectangle, Ellipse, Arrow, Line, Pencil, Highlighter, Text, Step number, Redact, Blur, Pixelate
+- Layers panel: select, duplicate, lock/unlock, reorder, delete; drag to move/resize
+- Undo/redo, zoom/fit, Copy PNG, Download PNG
+- Redaction is baked into exported pixels (blur, pixelate and solid blocks replace the underlying content)
+
+<p align="center">
+  <img src="assets/qa-annotator.png" alt="PixelLens Screenshot Annotator showing rectangle, arrow, text label, step marker, redaction box and layers panel" width="100%" />
+</p>
+
+### Expanded Exports & AI Handoff (`DESIGN.md → Exports`)
+
+- `AGENTS.md`, AI Build Prompt
+- W3C DTCG JSON, CSS variables, Tailwind v4 `@theme` in OKLCH, Tailwind v3 config
+- SCSS variables, TypeScript tokens, shadcn/ui theme
+- Semantic color roles derived from measured colors; all generated locally
+
+<p align="center">
+  <img src="assets/qa-exports-sheet.png" alt="PixelLens DESIGN.md Exports right-side sheet showing AGENTS.md preview and copy/download actions" width="100%" />
+</p>
+
+### Multi-page Site Capture (`⋯ → Capture site…` or `Page → Overview`)
+
+- Scans same-origin pages one at a time in a hidden frame — current page + links, sitemap, or extra URLs (max 1–15)
+- Skips auth/logout/signup/cart/checkout/account/admin/password/download/file links
+- Merges palette, fonts, type scale, spacing, radii, shadows, components, sections, icon libraries, breakpoints, motion and CSS variables
+- Results sheet exports unified `DESIGN.md`, `AGENTS.md`, JSON report, CSV report, or All Design ZIP
+- Same-origin only; pages blocked by framing headers are listed as failed
+
+<p align="center">
+  <img src="assets/site-capture.gif" alt="PixelLens Multi-page Site Capture flow: form, scanning progress, and merged results sheet" width="90%" />
+  <br /><sub><b>Site Capture flow</b> — form → scanning → merged results & export actions</sub>
+</p>
+
+<p align="center">
+  <img src="assets/qa-site-capture.png" alt="PixelLens Site Capture results sheet showing 3 merged pages, 15 colors, 3 fonts, breakpoints and export buttons" width="100%" />
 </p>
 
 ---
@@ -99,6 +186,8 @@ Side-by-side comparison captured from live **`apple.com`** at **`1920 × 1080` D
   - CSS stacking-context paint order, live cross-origin map/WebGL `<canvas>` capture, scroll-reveal & animation recovery (`.pin-spacer` / `.aos-init` collapse & restore), locked `100vh` SPA support, smart `document.fonts` matching, and multi-capture **Copy all (N)** tray.
 - **Inspector (`1`), Side Panel (`O`), Responsive Mode (`R`), Media & Animations:**
   - **Page → Contrast:** scans visible text across the page, sorts lowest ratios first, and clicks straight to highlight on page.
+  - **Page → A11y / CSS / Overview:** full accessibility audit, CSS variables + breakpoints + matched rules + overflow checks, and multi-page Site Capture with unified exports.
+  - **Uniform right-side sheets:** Side Panel, `DESIGN.md`/Exports, Help, Image Palette, Font Details, Asset Preview, Live Export Preview, Screenshot Annotator and Site Capture all share the same slide-from-right pattern.
   - **5-format code export** (`Tailwind`, `HTML`, `React` with `.map()` list folding, `Vue` with `v-for` folding, and `Elementor` widgets) with live preview and **60/40 Geometry/Style Match Score**.
   - Prominent **`Get DESIGN.md`** CTA + consolidated **Download All Design (`.zip`)**.
   - **Layout Grid (`G`)**: columns, rows, square grid, **Auto-detect Site Grid**, **Rhythm (4/8px)**, **Baseline**, and custom HSV/HSB picker.
@@ -155,6 +244,18 @@ Listens strictly on **`http://localhost:4789`** (bound to `127.0.0.1` — requir
   <img src="assets/sidepanel-designmd.png" alt="PixelLens v1.0.0 Inspector pinned card and Side Panel on the Acme UI demo page showing 18.88:1 AAA contrast, 108x41 box model, Aa glyph tile, CSS inspector, and GET DESIGN.MD CTA" width="92%" />
   <br /><sub><b>Inspector &amp; Side Panel (Acme UI demo)</b> — pinned card (<code>18.88:1 AAA</code>), <code>Aa</code> glyph tile, visual box model, live CSS inspector &amp; <b>GET DESIGN.MD</b></sub>
 </p>
+
+---
+
+## Simple Test Checklist
+
+1. **Reload the extension:** open `chrome://extensions` → find PixelLens → click the reload ↻ icon. Open any webpage and press **`Alt+R`**.
+2. **Annotator:** open **Tools → Annotate** (or `⋯ → Annotate screenshot`). Draw a rectangle, place a Step number, select **Redact** and drag over some text, then click **Download PNG**. Confirm the redacted area is black/obscured in the downloaded image. Check that the sheet slides from the right and closes with `Esc` or a backdrop click.
+3. **Accessibility:** press **`O`** → **Page** → **A11y**. Run the scan, click a finding (it should jump + highlight on the page), click **Show tab order**, try **Deuteranopia** then **Normal**, and click **Copy** with Markdown selected.
+4. **CSS & Breakpoints:** go to **Page → CSS**. Check the Breakpoints chips, CSS Variables colors/swatches, type in the variable filter, click one variable to copy `var(--name)`, and click a breakpoint chip to open Responsive at that width. Select an element first with Inspect (`1`) to see Matched Rules.
+5. **Responsive overflow:** press **`R`**, check the extra bar with detected breakpoints, click **Recheck overflow**, and click a red **Overflow +Npx** badge to see the offending selectors.
+6. **Exports:** click **Get DESIGN.md** → **Exports** tab. Pick `AGENTS.md`, `Tailwind v4 @theme (OKLCH)`, `shadcn/ui Theme`, etc. and test Copy / Download.
+7. **Site Capture:** go to **Page → Overview** → **Capture site…**. Keep **Follow same-origin links** checked, set **Max pages** to 3, click **Start scan**. Check the page list, then test **Download DESIGN.md**, **Download AGENTS.md**, **JSON report**, **CSV report**, and **All Design ZIP**. Uses same-origin pages only; a site that blocks iframes will show failed pages — that is expected.
 
 ---
 
@@ -246,8 +347,8 @@ Runs strictly on **`http://localhost:4789`** (bound to `127.0.0.1`) with zero np
 ├── scripts/
 │   └── build-release.js # Zero-dependency release ZIP builder
 ├── releases/         # Downloadable release archives + SHA-256 checksums
-├── tests/            # Self-test fixture & headless smoke runners
-├── assets/           # README screenshots
+├── tests/            # Self-test fixture, site-capture fixtures & headless smoke runners
+├── assets/           # README screenshots & demo GIFs
 ├── CHANGELOG.md      # Release notes
 ├── LICENSE           # MIT License
 └── README.md

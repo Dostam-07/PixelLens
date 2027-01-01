@@ -8,6 +8,7 @@
 
 Open-source, zero-dependency, zero-telemetry Chrome Extension (MV3) + companion Figma Plugin (with Image → Auto Layout) + optional local bridge.
 
+[![Release 1](https://img.shields.io/badge/Release-1%20%C2%B7%20v1.0.0-8B5CF6)](https://github.com/Dostam-07/PixelLens/raw/main/releases/PixelLens-v1.0.0.zip)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-34A853?logo=googlechrome&logoColor=white)](extension/manifest.json)
 [![Figma Plugin API](https://img.shields.io/badge/Figma-Plugin%20API-F24E1E?logo=figma&logoColor=white)](figma-plugin/manifest.json)
@@ -16,13 +17,27 @@ Open-source, zero-dependency, zero-telemetry Chrome Extension (MV3) + companion 
 
 <br />
 
-<img src="assets/hero-banner.png" alt="PixelLens running live on apple.com with OLED dark glass dock and Figma capture bar" width="100%" />
+<img src="assets/hero-banner.png" alt="PixelLens v1.0.0 draggable dark-glass dock and Measure sub-strip on the Acme UI demo page" width="100%" />
 
 </div>
 
 ---
 
-## Redesigned Draggable Dock & Measure Strip
+## Download — Release 1 (v1.0.0)
+
+**Download the ready-to-install package:** [`PixelLens-v1.0.0.zip`](https://github.com/Dostam-07/PixelLens/raw/main/releases/PixelLens-v1.0.0.zip) *(SHA-256 in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt))*
+
+The ZIP contains the Chrome extension (`extension/`), companion Figma plugin (`figma-plugin/`), optional local bridge (`bridge/`), README, LICENSE and CHANGELOG.
+
+1. Download and unzip the package.
+2. Open `chrome://extensions` in Chrome, Edge, Brave, Arc or Vivaldi, enable **Developer mode**, click **Load unpacked**, and select the **`extension/`** folder.
+3. Pin **PixelLens** and press **`Alt+R`** (or click the icon) on any webpage.
+4. *(Optional)* In Figma Desktop, choose **Plugins → Development → Import plugin from manifest…** and select **`figma-plugin/manifest.json`**.
+5. *(Optional)* Run `node bridge/server.js` from the unzipped folder for the local bridge (requires Node 22+).
+
+---
+
+## Release 1 Dock & Measure Strip
 
 Precision OLED dark-glass dock with zero overflow, tactile control hierarchy, a 6-dot **drag grip** (double-click to reset, auto-flips popovers and sub-strips downward near the top edge), inline **live viewport chip** (`Phone` / `Tablet` / `Desktop` / Tailwind `sm`–`2xl` presets), a single-row **Tools** bar, and a contextual **Measure Sub-Strip**.
 
@@ -46,16 +61,6 @@ Precision OLED dark-glass dock with zero overflow, tactile control hierarchy, a 
     </td>
   </tr>
 </table>
-
----
-
-## Live Workflow Demo
-
-From the PixelLens bottom dock, pick a viewport (`Current`, `Desktop 1920×1080`, `Tablet 820×1180`, `Mobile 390×844`, or `Custom`), then click **Copy page to Figma** or **Select element**. The dock shows capture progress and the paste shortcut for your platform. *(Demo GIF shows the previous dock layout.)*
-
-<p align="center">
-  <img src="assets/demo.gif" alt="PixelLens live capture progress HUD animation on apple.com from 16% to 91%, green copied toast, and captures tray" width="92%" />
-</p>
 
 ---
 
@@ -146,33 +151,22 @@ Listens strictly on **`http://localhost:4789`** (bound to `127.0.0.1` — requir
 
 ## More Screenshots
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="assets/figma-progress-hud.png" alt="Live 1-100% Capture Progress HUD on apple.com" />
-      <br /><sub><b>Live 1–100% capture HUD (<code>apple.com</code>)</b> — real-time ring, stage &amp; bar</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="assets/figma-done-tray.png" alt="Success Check Pill and Captures Tray with apple.com and shikshagraha.org" />
-      <br /><sub><b>Zero-overlap tray (<code>apple.com</code> &amp; <code>shikshagraha.org</code>)</b> — green check toast + Copy all (2)</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" colspan="2">
-      <img src="assets/sidepanel-designmd.png" alt="Inspector card and Side Panel on live stripe.com showing WCAG 6.19:1 AA contrast, Box Model, 100% Match Tailwind export, and Get DESIGN.md CTA" width="92%" />
-      <br /><sub><b>Inspector &amp; Side Panel (<code>stripe.com</code>)</b> — live element card (<code>6.19:1 AA</code>), box model, <b>100% Match</b> Tailwind export &amp; <b>GET DESIGN.MD</b></sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="assets/sidepanel-designmd.png" alt="PixelLens v1.0.0 Inspector pinned card and Side Panel on the Acme UI demo page showing 18.88:1 AAA contrast, 108x41 box model, Aa glyph tile, CSS inspector, and GET DESIGN.MD CTA" width="92%" />
+  <br /><sub><b>Inspector &amp; Side Panel (Acme UI demo)</b> — pinned card (<code>18.88:1 AAA</code>), <code>Aa</code> glyph tile, visual box model, live CSS inspector &amp; <b>GET DESIGN.MD</b></sub>
+</p>
 
 ---
 
 ## Quick Start
 
 ### 1. Chrome Extension (Required)
+**From the release package:** download [`PixelLens-v1.0.0.zip`](https://github.com/Dostam-07/PixelLens/raw/main/releases/PixelLens-v1.0.0.zip), unzip it, then load the `extension/` folder.
+
+**Or from source:**
 1. Clone this repository:
    ```bash
-   git clone https://github.com/<your-username>/pixellens.git
+   git clone https://github.com/Dostam-07/PixelLens.git
    ```
 2. Open Chrome (or Edge, Brave, Arc, Vivaldi) and go to `chrome://extensions`.
 3. Enable **Developer mode** (top right).
@@ -249,8 +243,12 @@ Runs strictly on **`http://localhost:4789`** (bound to `127.0.0.1`) with zero np
 ├── bridge/           # Optional loopback Node.js server (http://localhost:4789)
 │   ├── server.js     # /health, /push, /pull, and headless CDP /capture endpoints
 │   └── README.md
+├── scripts/
+│   └── build-release.js # Zero-dependency release ZIP builder
+├── releases/         # Downloadable release archives + SHA-256 checksums
 ├── tests/            # Self-test fixture & headless smoke runners
-├── assets/           # README screenshots & animated demo GIF
+├── assets/           # README screenshots
+├── CHANGELOG.md      # Release notes
 ├── LICENSE           # MIT License
 └── README.md
 ```
@@ -272,6 +270,10 @@ Issues and pull requests are welcome!
 - Check syntax across scripts:
   ```bash
   node --check extension/content.js extension/figma-engine.js extension/kiwi-writer.js extension/export-engine.js extension/design-md-engine.js extension/utils.js extension/background.js
+  ```
+- Build a release package (reads the version from `extension/manifest.json`):
+  ```bash
+  node scripts/build-release.js
   ```
 - Keep new UI strictly scoped under `#pl-*` / `.pl-*` selectors and zero-dependency inside `extension/` and `bridge/`.
 

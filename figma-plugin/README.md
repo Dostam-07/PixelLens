@@ -3,6 +3,8 @@
 Companion Figma Plugin built strictly on the official Figma Plugin API. Converts PixelLens captures, ZIP bundles, SVGs, and images into editable native **Figma Auto Layout** frames (`HORIZONTAL`, `VERTICAL`, `WRAP`), editable text, vector SVGs, gradients, shadows, blurs, independent corner radii/borders, and embedded images.
 
 ## Install in Figma Desktop
+*Release package:* download `releases/PixelLens-v1.0.0.zip` and unzip it first; the plugin lives in `figma-plugin/`.
+
 1. Open **Figma Desktop**.
 2. Go to **Plugins → Development → Import plugin from manifest…**.
 3. Select `figma-plugin/manifest.json`.

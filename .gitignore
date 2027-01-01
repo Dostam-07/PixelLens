@@ -15,6 +15,7 @@ npm-debug.log*
 dist/
 tmp/
 *.zip
+!releases/*.zip
 *.crx
 *.tgz
 

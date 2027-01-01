@@ -8,7 +8,7 @@
 
 Open-source, zero-dependency, zero-telemetry Chrome Extension (MV3) + companion Figma Plugin (with Image → Auto Layout) + optional local bridge.
 
-[![Release 1](https://img.shields.io/badge/Release-1%20%C2%B7%20v1.0.0-8B5CF6)](https://github.com/Dostam-07/PixelLens/raw/main/releases/PixelLens-v1.0.0.zip)
+[![Release 2](https://img.shields.io/badge/Release-2%20%C2%B7%20v1.1.0-8B5CF6)](https://github.com/Dostam-07/PixelLens/releases/download/v1.1.0/PixelLens-v1.1.0.zip)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-34A853?logo=googlechrome&logoColor=white)](extension/manifest.json)
 [![Figma Plugin API](https://img.shields.io/badge/Figma-Plugin%20API-F24E1E?logo=figma&logoColor=white)](figma-plugin/manifest.json)
@@ -17,19 +17,19 @@ Open-source, zero-dependency, zero-telemetry Chrome Extension (MV3) + companion 
 
 <br />
 
-<img src="assets/hero-banner.png" alt="PixelLens v1.0.0 draggable dark-glass dock and Measure sub-strip on the Acme UI demo page" width="100%" />
+<img src="assets/hero-banner.png" alt="PixelLens v1.1.0 draggable dark-glass dock and Measure sub-strip on the Acme UI demo page" width="100%" />
 
 </div>
 
 ---
 
-## Download — Release 1 (v1.0.0)
+## Download — Release 2 (v1.1.0)
 
-**Download the ready-to-install package:** [`PixelLens-v1.0.0.zip`](https://github.com/Dostam-07/PixelLens/raw/main/releases/PixelLens-v1.0.0.zip) *(SHA-256 in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt))*
+**Download the ready-to-install package:** [`PixelLens-v1.1.0.zip`](https://github.com/Dostam-07/PixelLens/releases/download/v1.1.0/PixelLens-v1.1.0.zip) *(SHA-256 in [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt))*
 
 The ZIP contains the Chrome extension (`extension/`), companion Figma plugin (`figma-plugin/`), optional local bridge (`bridge/`), README, LICENSE and CHANGELOG.
 
-> **Note:** The published `v1.0.0` ZIP is the Release 1 baseline. The newer **Accessibility Audit, CSS & Breakpoints panel, Multi-page Site Capture, Screenshot Annotator, expanded Exports and unified right-side sheets** described below are in the current source for testing and are not in the `v1.0.0` archive yet.
+> **Release 2 includes everything from Release 1** plus the **Accessibility Audit, CSS & Breakpoints panel, Responsive overflow checks, Multi-page Site Capture, Screenshot Annotator, expanded Exports and unified right-side sheets** described below.
 
 1. Download and unzip the package.
 2. Open `chrome://extensions` in Chrome, Edge, Brave, Arc or Vivaldi, enable **Developer mode**, click **Load unpacked**, and select the **`extension/`** folder.
@@ -39,7 +39,7 @@ The ZIP contains the Chrome extension (`extension/`), companion Figma plugin (`f
 
 ---
 
-## Release 1 Dock & Measure Strip
+## Draggable Dock & Measure Strip
 
 Precision OLED dark-glass dock with zero overflow, tactile control hierarchy, a 6-dot **drag grip** (double-click to reset, auto-flips popovers and sub-strips downward near the top edge), inline **live viewport chip** (`Phone` / `Tablet` / `Desktop` / Tailwind `sm`–`2xl` presets), a single-row **Tools** bar, and a contextual **Measure Sub-Strip**.
 
@@ -49,7 +49,7 @@ Precision OLED dark-glass dock with zero overflow, tactile control hierarchy, a 
 
 ---
 
-## What's New — Current Source Tour
+## What's New in Release 2 (v1.1.0)
 
 All secondary surfaces now use the **same right-side sheet pattern** as the Side Panel — no more mixed centered popups, right drawers and floating dialogs. Every sheet slides from the right, closes with `Esc` or a backdrop click, and keeps the same header/action layout.
 
@@ -241,7 +241,7 @@ Listens strictly on **`http://localhost:4789`** (bound to `127.0.0.1` — requir
 ## More Screenshots
 
 <p align="center">
-  <img src="assets/sidepanel-designmd.png" alt="PixelLens v1.0.0 Inspector pinned card and Side Panel on the Acme UI demo page showing 18.88:1 AAA contrast, 108x41 box model, Aa glyph tile, CSS inspector, and GET DESIGN.MD CTA" width="92%" />
+  <img src="assets/sidepanel-designmd.png" alt="PixelLens v1.1.0 Inspector pinned card and Side Panel on the Acme UI demo page showing 18.88:1 AAA contrast, 108x41 box model, Aa glyph tile, CSS inspector, and GET DESIGN.MD CTA" width="92%" />
   <br /><sub><b>Inspector &amp; Side Panel (Acme UI demo)</b> — pinned card (<code>18.88:1 AAA</code>), <code>Aa</code> glyph tile, visual box model, live CSS inspector &amp; <b>GET DESIGN.MD</b></sub>
 </p>
 
@@ -262,7 +262,7 @@ Listens strictly on **`http://localhost:4789`** (bound to `127.0.0.1` — requir
 ## Quick Start
 
 ### 1. Chrome Extension (Required)
-**From the release package:** download [`PixelLens-v1.0.0.zip`](https://github.com/Dostam-07/PixelLens/raw/main/releases/PixelLens-v1.0.0.zip), unzip it, then load the `extension/` folder.
+**From the release package:** download [`PixelLens-v1.1.0.zip`](https://github.com/Dostam-07/PixelLens/releases/download/v1.1.0/PixelLens-v1.1.0.zip), unzip it, then load the `extension/` folder.
 
 **Or from source:**
 1. Clone this repository:

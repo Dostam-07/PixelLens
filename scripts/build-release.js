@@ -123,7 +123,11 @@ const zip = Buffer.concat([...localParts, ...centralParts, eocd]);
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(outFile, zip);
 const digest = crypto.createHash('sha256').update(zip).digest('hex');
-fs.writeFileSync(path.join(outDir, 'SHA256SUMS.txt'), `${digest}  ${zipName}\n`);
+const sumsFile = path.join(outDir, 'SHA256SUMS.txt');
+let existingSums = '';
+try { existingSums = fs.readFileSync(sumsFile, 'utf8'); } catch (_) {}
+const keptSums = existingSums.split(/\r?\n/).filter(line => line.trim() && !line.trim().endsWith(`  ${zipName}`));
+fs.writeFileSync(sumsFile, [...keptSums, `${digest}  ${zipName}`].join('\n') + '\n');
 
 console.log(`Built ${path.relative(root, outFile)}`);
 console.log(`${files.length} files · ${(zip.length / 1024).toFixed(1)} KB · sha256 ${digest}`);

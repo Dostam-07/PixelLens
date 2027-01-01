@@ -3,7 +3,7 @@
 Zero-dependency, open-source, privacy-first Chrome extension for inspecting CSS, measuring spacing, previewing responsive screens, exporting code & `DESIGN.md`, and copying live web pages into Figma.
 
 ## Install (Developer Mode)
-*Release package:* download `releases/PixelLens-v1.0.0.zip`, unzip it, and select the extracted `extension/` folder below.
+*Release package:* download `releases/PixelLens-v1.1.0.zip`, unzip it, and select the extracted `extension/` folder below.
 
 1. Open Chrome (or Edge, Brave, Arc, Vivaldi) and visit `chrome://extensions`.
 2. Turn **Developer mode** ON (top right).

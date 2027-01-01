@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — current source (not yet in the v1.0.0 release ZIP)
+## Release 2 — v1.1.0
+
+Release package: `releases/PixelLens-v1.1.0.zip`. Includes everything from Release 1 plus the accessibility audit, CSS/breakpoints panel, responsive overflow checks, screenshot annotator, expanded exports, multi-page site capture and unified right-side sheets.
 
 - **Uniform UI:** Side Panel, `DESIGN.md`/Exports, Help, Image Palette, Font Details, Asset Preview, Live Export Preview, Screenshot Annotator, and Site Capture now share one right-side sheet pattern with consistent animation, backdrop close, and Esc handling.
 - **Accessibility Audit (`Page → A11y`):** score card, contrast, alt text, heading hierarchy, form labels, control names, touch targets, landmarks/ARIA basics, tab-order overlay, color-vision simulation, and Markdown/JSON/HTML report export.

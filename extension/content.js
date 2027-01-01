@@ -13,6 +13,57 @@
     try { return Boolean(chrome.runtime && chrome.runtime.id); } catch (_) { return false; }
   };
 
+  // Shadow DOM host isolates PixelLens UI from every page's stylesheets (global
+  // button/div/[role] rules and pseudo-elements cannot reach inside a shadow tree).
+  try { document.getElementById('pl-root')?.remove(); } catch (_) {}
+  const uiHost = document.createElement('div');
+  uiHost.id = 'pl-root';
+  uiHost.style.setProperty('all', 'initial', 'important');
+  for (const [k, v] of Object.entries({ position: 'fixed', left: '0', top: '0', width: '0', height: '0', overflow: 'visible', display: 'block', 'z-index': '2147483647', direction: 'ltr', 'unicode-bidi': 'normal' })) {
+    uiHost.style.setProperty(k, v, 'important');
+  }
+  const uiRoot = uiHost.attachShadow({ mode: 'open' });
+  window.__plHost = uiHost;
+  window.__plShadowRoot = uiRoot;
+  const deepActive = () => {
+    let a = document.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    return a;
+  };
+  // Page-level dynamic effects (outlines, side-panel padding, scrollbar hiding) use a
+  // constructable stylesheet so strict page CSPs (style-src 'none' / no unsafe-inline) cannot block them.
+  const adoptDocStyle = (doc, cssText) => {
+    try {
+      const SheetCtor = (doc.defaultView && doc.defaultView.CSSStyleSheet) || CSSStyleSheet;
+      const sheet = new SheetCtor();
+      sheet.replaceSync(cssText);
+      doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+      return {
+        remove() {
+          try { doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter(s => s !== sheet); } catch (_) {}
+        }
+      };
+    } catch (_) {
+      const st = doc.createElement('style');
+      st.textContent = cssText;
+      (doc.head || doc.documentElement).appendChild(st);
+      return { remove() { try { st.remove(); } catch (_) {} } };
+    }
+  };
+  const __plCssText = window.__PL_CSS_TEXT || '';
+  if (__plCssText) {
+    let cssApplied = false;
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(__plCssText);
+      uiRoot.adoptedStyleSheets = [sheet];
+      cssApplied = true;
+    } catch (_) {}
+    if (!cssApplied) {
+      try { const st = document.createElement('style'); st.textContent = __plCssText; uiRoot.appendChild(st); } catch (_) {}
+    }
+  }
+
   // ── Runtime State ──────────────────────────────────────────────
   const S = {
     active: false,
@@ -39,6 +90,7 @@
     contrastPick: null,
     cbMode: null,
     siteCapture: null,
+    editOpen: false,
     gridOn: false,
     grid: { type: 'columns', count: 12, margin: 40, gutter: 20, size: 16, color: '#0D99FF', opacity: 15 },
     grids: [], gridIndex: 0,
@@ -72,6 +124,8 @@
   let annotateState = null;
   let annotateCaptureBusy = false;
   let siteCaptureToken = 0;
+  let diffState = null;
+  let liveEditState = null;
   let curCursor = { x: 0, y: 0 };
 
   // Load persisted preferences
@@ -90,6 +144,7 @@
       S.grid = S.grids[S.gridIndex];
       syncGridPop(); renderGrid();
       document.documentElement.style.setProperty('--pl-sp-width', `${S.panelWidth}px`);
+      uiHost.style.setProperty('--pl-sp-width', `${S.panelWidth}px`);
     }).catch(() => {});
   } catch (_) {}
 
@@ -126,6 +181,9 @@
   const toastEl = mk('div', 'pl-toast');
   const ICONS = {
     annotate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    diff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="12" height="12" rx="2"/><rect x="9" y="8" width="12" height="12" rx="2"/><path d="M9 14h4"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h7M15 17h5"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="17" r="2"/></svg>',
+    report: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="m9 15 2 2 4-4"/></svg>',
     inspect: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V6a2 2 0 0 1 2-2h3"/><path d="M15 4h3a2 2 0 0 1 2 2v3"/><path d="M20 15v3a2 2 0 0 1-2 2h-3"/><path d="M9 20H6a2 2 0 0 1-2-2v-3"/><path d="m10 10 8 3.2-3.4.9-.9 3.4Z" fill="currentColor" stroke="none"/></svg>',
     measure: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v4M11 7v3M15 7v4M19 7v3"/></svg>',
     grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>',
@@ -191,6 +249,9 @@
     <button data-act="responsive" aria-label="Responsive mode">${ICONS.responsive}${tt('Responsive', 'R')}</button>
     <button data-act="outlines" aria-label="Element outlines">${ICONS.outline}${tt('Outlines', 'Shift+O')}</button>
     <button data-act="annotate" aria-label="Annotate screenshot">${ICONS.annotate}${tt('Annotate', '')}</button>
+    <button data-act="diff" aria-label="Visual diff">${ICONS.diff}${tt('Visual Diff', '')}</button>
+    <button data-act="edit" aria-label="Live edit">${ICONS.edit}${tt('Live Edit', '')}</button>
+    <button data-act="report" aria-label="QA report">${ICONS.report}${tt('QA Report', '')}</button>
     <button data-act="sidepanel" aria-label="Side panel">${ICONS.panel}${tt('Panel', 'O')}</button>
     <span class="pl-sep"></span>
     <button data-act="help" aria-label="Keyboard shortcuts">${ICONS.help}${tt('Shortcuts', '?')}</button>
@@ -221,7 +282,7 @@
     <label>Color <input id="pl-lg-color" type="color"></label>
     <div id="pl-lg-hsv" style="margin:4px 0 6px;user-select:none">
       <canvas id="pl-lg-sv" width="184" height="92" style="width:100%;height:92px;border-radius:6px;border:1px solid rgba(255,255,255,0.16);cursor:crosshair;display:block"></canvas>
-      <input id="pl-lg-hue" type="range" min="0" max="360" value="204" style="width:100%;margin-top:4px;accent-color:#0d99ff">
+      <input id="pl-lg-hue" type="range" min="0" max="360" value="204" style="width:100%;margin-top:4px;accent-color:#7c3aed">
     </div>
     <label>Format <select id="pl-lg-cfmt"><option value="hex">HEX</option><option value="rgb">RGB</option><option value="hsl">HSL</option><option value="hsb">HSB</option></select></label>
     <div id="pl-lg-cval" style="font:10.5px ui-monospace,monospace;color:#93c5fd;text-align:right;margin-bottom:4px"></div>
@@ -273,7 +334,7 @@
        <input id="pl-fig-w" type="number" value="1920" min="200" max="4000" aria-label="Width">
       <span style="color:#71717a">×</span>
        <input id="pl-fig-h" type="number" value="1080" min="200" max="8000" aria-label="Height">
-      <button id="pl-fig-custom-apply" style="margin-left:auto;background:#fff;color:#09090b;padding:5px 10px;border-radius:7px;font-weight:700">Set</button>
+      <button id="pl-fig-custom-apply" style="margin-left:auto;background:#7c3aed;color:#fff;padding:5px 10px;border-radius:7px;font-weight:700">Set</button>
     </div>
   `;
   figMorePop.innerHTML = `
@@ -285,6 +346,10 @@
     <button id="pl-fig-save-svg"><span>Save .svg File</span><span class="pl-fig-pop-sub">File</span></button>
     <button id="pl-fig-annotate"><span>Annotate screenshot</span><span class="pl-fig-pop-sub">PNG</span></button>
     <button id="pl-fig-site"><span>Capture site…</span><span class="pl-fig-pop-sub">Multi-page</span></button>
+    <button id="pl-fig-agent"><span>Send context to Agent (MCP)</span><span class="pl-fig-pop-sub">Local bridge</span></button>
+    <button id="pl-fig-diff"><span>Visual diff…</span><span class="pl-fig-pop-sub">Overlay QA</span></button>
+    <button id="pl-fig-edit"><span>Live edit…</span><span class="pl-fig-pop-sub">Temporary CSS</span></button>
+    <button id="pl-fig-report"><span>QA report…</span><span class="pl-fig-pop-sub">Export</span></button>
     <div class="pl-fig-pop-sep"></div>
     <button id="pl-fig-schema"><span>Native Auto Layout…</span><span class="pl-fig-pop-sub">⚙</span></button>
   `;
@@ -327,6 +392,13 @@
   const fontModal = mk('div', 'pl-font-details');
   const xpModal = mk('div', 'pl-xp-modal');
   const siteModal = mk('div', 'pl-site-modal');
+  const diffModal = mk('div', 'pl-diff-modal');
+  const editModal = mk('div', 'pl-edit-modal');
+  const reportModal = mk('div', 'pl-report-modal');
+  const diffLayer = mk('div', 'pl-diff-layer');
+  const diffImg = mk('img', 'pl-diff-img');
+  diffImg.alt = '';
+  diffLayer.appendChild(diffImg);
   const fontTrackBar = mk('div', 'pl-font-track-bar');
   const paHover = mk('div', 'pl-pa-hover');
   const paSpot = mk('div', 'pl-pa-spot');
@@ -360,7 +432,8 @@
   const auditHlLayer = mk('div', 'pl-audit-hl-layer');
   const scanLine = mk('div', 'pl-scan-line');
 
-  document.documentElement.append(bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, scanLine, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, siteModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
+  document.documentElement.appendChild(uiHost);
+  uiRoot.append(bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, scanLine, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, siteModal, diffLayer, diffModal, editModal, reportModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl);
   function syncProgressOffset() {
     const barHeight = figmaBar.style.display === 'flex' ? (figmaBar.offsetHeight || 50) : 0;
     const trayOpen = figmaTray.style.display === 'flex';
@@ -427,11 +500,14 @@
         (a === 'figma' && S.mode === 'figma') ||
         (a === 'responsive' && S.respOpen) ||
         (a === 'outlines' && S.outlineOn) ||
+        (a === 'diff' && diffModal.style.display === 'flex') ||
+        (a === 'edit' && S.editOpen) ||
+        (a === 'report' && reportModal.style.display === 'flex') ||
         (a === 'sidepanel' && S.panelOpen) ||
         (a === 'help' && helpModal.style.display === 'flex') ||
         (a === 'pause' && S.paused);
       btn.classList.toggle('pl-active', on);
-      if (['inspect', 'measure', 'grid', 'figma', 'responsive', 'outlines', 'sidepanel', 'help', 'pause'].includes(a)) {
+      if (['inspect', 'measure', 'grid', 'figma', 'responsive', 'outlines', 'diff', 'edit', 'report', 'sidepanel', 'help', 'pause'].includes(a)) {
         btn.setAttribute('aria-pressed', String(on));
       }
       if (a === 'pause') {
@@ -527,12 +603,38 @@
     const bc = bw > 0 ? U.parseColor(cs.borderTopColor) : null;
     const bcFmt = bc ? U.formatColor(bc, S.colorFmt) : '';
     const vars = [];
-    for (let i = 0; i < cs.length && vars.length < 3; i++) {
-      const p = cs[i];
-      if (p.startsWith('--') && !p.startsWith('--pl-')) {
-        const v = cs.getPropertyValue(p).trim();
-        if (v) vars.push(`${p}: ${v}`);
+    const seenVar = new Set();
+    const addVar = name => {
+      if (!name || !name.startsWith('--') || name.startsWith('--pl-') || seenVar.has(name) || vars.length >= 3) return;
+      const v = cs.getPropertyValue(name).trim();
+      if (!v) return;
+      seenVar.add(name);
+      vars.push(`${name}: ${v}`);
+    };
+    try {
+      const readable = sh => (window.PLExport && window.PLExport.readable) ? window.PLExport.readable(sh) : (() => { try { return sh.cssRules; } catch (_) { return null; } })();
+      const walkVars = rs => {
+        for (const ru of rs || []) {
+          if (vars.length >= 3) return;
+          if (ru.cssRules && ru.type !== 1) { walkVars(ru.cssRules); continue; }
+          if (ru.type !== 1 || !ru.style || !ru.selectorText) continue;
+          let matches = false;
+          try { matches = /(:root|\bhtml\b|\bbody\b)/i.test(ru.selectorText) || el.matches(ru.selectorText); } catch (_) {}
+          if (!matches) continue;
+          for (let i = 0; i < ru.style.length; i++) {
+            const p = ru.style[i];
+            if (p.startsWith('--') && !p.startsWith('--pl-')) addVar(p);
+            if (vars.length >= 3) break;
+          }
+        }
+      };
+      for (const sh of [...(document.styleSheets || []), ...(document.adoptedStyleSheets || [])]) {
+        try { if (!sh.disabled) walkVars(readable(sh)); } catch (_) {}
+        if (vars.length >= 3) break;
       }
+    } catch (_) {}
+    if (!vars.length && el.style) {
+      for (let i = 0; i < el.style.length; i++) addVar(el.style[i]);
     }
     const varText = vars.join(' · ');
     const mt = Math.round(parseFloat(cs.marginTop) || 0), mr = Math.round(parseFloat(cs.marginRight) || 0);
@@ -569,7 +671,8 @@
               <div class="pl-pin-bm-c">${Math.round(r.width)} × ${Math.round(r.height)}</div>
             </div>
           </div>
-        </div>`;
+        </div>
+        <div class="pl-pin-bm-cap">Margin · Border · Padding · Content</div>`;
     }
     return `
       <div class="pl-card-head${pinned ? ' pl-pin-head' : ''}">
@@ -949,18 +1052,18 @@
   });
 
   // Element Outlines (Shift+O)
+  let outlineStyleHandle = null;
   function setOutlines(on) {
     S.outlineOn = Boolean(on);
-    let st = document.getElementById('pl-outline-style');
+    if (outlineStyleHandle) { outlineStyleHandle.remove(); outlineStyleHandle = null; }
     if (S.outlineOn) {
-      if (!st) { st = document.createElement('style'); st.id = 'pl-outline-style'; document.head.appendChild(st); }
-      st.textContent = `
+      outlineStyleHandle = adoptDocStyle(document, `
         body *:not(#pl-figma-bar,#pl-figma-bar *,#pl-sidepanel,#pl-sidepanel *,#pl-measure-strip,#pl-measure-strip *,#pl-guide-layer,#pl-guide-layer *,#pl-panel,#pl-panel *,.pl-pinned-card,.pl-pinned-card *,#pl-help-modal,#pl-help-modal *,#pl-vp-pop,#pl-vp-pop *,#pl-contrast-bar,#pl-contrast-bar *) { outline: 1px solid rgba(59,130,246,0.34) !important; outline-offset: -1px !important; }
         body :is(h1,h2,h3,h4,h5,h6,p,span,a,li,label,small,strong,em):not(#pl-figma-bar *,#pl-sidepanel *,.pl-pinned-card *) { outline-color: rgba(236,72,153,0.52) !important; }
         body :is(img,svg,video,picture,canvas,iframe):not(#pl-figma-bar *,#pl-sidepanel *,.pl-pinned-card *) { outline-color: rgba(16,185,129,0.68) !important; }
         body :is(button,input,select,textarea,form):not(#pl-figma-bar *,#pl-sidepanel *,.pl-pinned-card *) { outline: 1.5px solid rgba(245,158,11,0.88) !important; outline-offset: 1px !important; }
-      `;
-    } else if (st) st.remove();
+      `);
+    }
     syncToolbar();
   }
 
@@ -1147,7 +1250,7 @@
     const show = typeof force === 'boolean' ? force : helpModal.style.display !== 'flex';
     if (!show) { helpModal.style.display = 'none'; syncToolbar(); return; }
     const sec = (title, rows) => `<div class="pl-help-sec">${title}</div>${rows.map(([k, l]) => `<div class="pl-help-row"><span>${l}</span><kbd>${k}</kbd></div>`).join('')}`;
-    helpModal.innerHTML = `<div class="pl-help-card">
+    helpModal.innerHTML = `<div class="pl-help-card" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
       <div style="display:flex;align-items:center;justify-content:space-between">
         <strong style="font-size:15px">PixelLens Shortcuts</strong>
         <button class="pl-btn" id="pl-help-close" type="button">✕</button>
@@ -1744,8 +1847,8 @@
         const code = U.paletteToCode(colors, fmt);
         imgPalModal.style.display = 'flex';
         imgPalModal.innerHTML = `
-          <div class="pl-modal-card">
-            <div class="pl-sp-sec-title"><span>Image Color Palette (Median Cut)</span><button class="pl-btn" id="pl-ip-close">✕</button></div>
+          <div class="pl-modal-card" role="dialog" aria-modal="true" aria-label="Image color palette">
+            <div class="pl-sp-sec-title"><span>Image Color Palette (Median Cut)</span><button class="pl-btn" id="pl-ip-close" aria-label="Close image palette">✕</button></div>
             <div class="pl-swatch-grid">${colors.map(col => `
               <button class="pl-swatch-tile" data-hex="${col.hex}">
                 <span class="pl-swatch-chip" style="background:${col.hex}"></span>
@@ -1785,7 +1888,7 @@
   function closeFigPopovers() {
     const open = figSizePop.style.display === 'flex' ? figSizePop : figMorePop;
     const trigger = open === figSizePop ? '#pl-fig-size-btn' : '#pl-fig-more-btn';
-    if (open.contains(document.activeElement)) figmaBar.querySelector(trigger).focus();
+    if (open.contains(deepActive())) figmaBar.querySelector(trigger).focus();
     figSizePop.style.display = 'none';
     figMorePop.style.display = 'none';
     vpPop.style.display = 'none';
@@ -2020,8 +2123,8 @@
     const nativeEnabled = Boolean(st.pl_native_kiwi_enabled);
     dsModal.style.display = 'flex';
     dsModal.innerHTML = `
-      <div class="pl-modal-card" style="width:min(540px,92vw)">
-        <div class="pl-sp-sec-title"><span>Native Auto Layout · Experimental</span><button class="pl-btn" id="pl-kw-close">✕</button></div>
+      <div class="pl-modal-card" role="dialog" aria-modal="true" aria-label="Native Auto Layout setup" style="width:min(540px,92vw)">
+        <div class="pl-sp-sec-title"><span>Native Auto Layout · Experimental</span><button class="pl-btn" id="pl-kw-close" aria-label="Close setup">✕</button></div>
         <p style="margin:0;color:#cbd5e1;font-size:12.5px">Quick Copy defaults to verified <strong>editable layered SVG</strong> so Ctrl+V always renders cleanly in Figma. Enable experimental native <code>fig-kiwi</code> below only if you want Quick Copy to emit native Auto Layout directly (or use <strong>Push / Plugin / JSON</strong> for guaranteed native Auto Layout).</p>
         ${existing ? `<div style="font-size:11.5px;color:#86efac">Saved schema: v${existing.version} (${(existing.sizeBytes / 1024).toFixed(1)} KB)</div>` : ''}
         <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e2e8f0;cursor:pointer">
@@ -2032,7 +2135,7 @@
           <li>Open any file in <strong>Figma</strong>, select any single rectangle, and press <strong>Ctrl+C</strong>.</li>
           <li>Click <strong>Read My Clipboard</strong> below (or press Ctrl+V in the box).</li>
         </ol>
-        <textarea id="pl-kw-paste" placeholder="Optional: press Ctrl+V here after copying a shape in Figma" style="width:100%;height:76px;border-radius:8px;border:1px solid rgba(255,255,255,0.14);background:#07090e;color:#e2e8f0;padding:8px;font:11px ui-monospace,monospace"></textarea>
+        <textarea id="pl-kw-paste" placeholder="Optional: press Ctrl+V here after copying a shape in Figma" style="width:100%;height:76px;border-radius:8px;border:1px solid rgba(148,163,184,0.24);background:#0b1222;color:#cbd5e1;padding:8px;font:11px ui-monospace,monospace"></textarea>
         <div id="pl-kw-status" style="font-size:11.5px;color:#93c5fd"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="pl-btn pl-btn-primary" id="pl-kw-read">Read My Clipboard</button>
@@ -2104,6 +2207,10 @@
   figMorePop.querySelector('#pl-fig-save-svg').addEventListener('click', () => { closeFigPopovers(); runFigmaCopy(document.body, 'svg', true); });
   figMorePop.querySelector('#pl-fig-annotate').addEventListener('click', () => { closeFigPopovers(); captureForAnnotate(); });
   figMorePop.querySelector('#pl-fig-site').addEventListener('click', () => { closeFigPopovers(); openSiteCapture(); });
+  figMorePop.querySelector('#pl-fig-agent').addEventListener('click', () => { closeFigPopovers(); pushAgentContext('page'); });
+  figMorePop.querySelector('#pl-fig-diff').addEventListener('click', () => { closeFigPopovers(); openVisualDiff(); });
+  figMorePop.querySelector('#pl-fig-edit').addEventListener('click', () => { closeFigPopovers(); openLiveEdit(); });
+  figMorePop.querySelector('#pl-fig-report').addEventListener('click', () => { closeFigPopovers(); openQaReport(); });
   figMorePop.querySelector('#pl-fig-schema').addEventListener('click', () => { closeFigPopovers(); openKiwiSchemaSetup(null); });
 
   // Dual-backdrop (white + black) straight-alpha screenshot recovery for cross-origin tainted media
@@ -2116,7 +2223,7 @@
     const stage = document.createElement('div');
     stage.id = 'pl-alpha-stage';
     stage.style.cssText = 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;pointer-events:none;';
-    document.documentElement.appendChild(stage);
+    uiRoot.appendChild(stage);
     const lastShot = { t: 0 };
     const snap = async () => {
       const wait = Math.max(0, 580 - (Date.now() - lastShot.t));
@@ -2611,10 +2718,10 @@
 
   // ── Side Panel: Element Tab & Page Tab ─────────────────────────
   let fixedBarRestores = [];
+  let fitStyleHandle = null;
   function fitFixedElements(on) {
-    let st = document.getElementById('pl-fit-style');
     if (!on) {
-      if (st) st.remove();
+      if (fitStyleHandle) { fitStyleHandle.remove(); fitStyleHandle = null; }
       for (let i = fixedBarRestores.length - 1; i >= 0; i--) {
         const [el, props] = fixedBarRestores[i];
         for (const [p, v] of Object.entries(props)) {
@@ -2626,14 +2733,12 @@
       return;
     }
     fitFixedElements(false);
-    st = document.createElement('style');
-    st.id = 'pl-fit-style';
     const w = Math.round(Math.max(300, sidePanel.getBoundingClientRect().width || 420));
     const isLeft = sidePanel.classList.contains('pl-dock-left');
-    st.textContent = isLeft
+    fitStyleHandle = adoptDocStyle(document, isLeft
       ? `html { --pl-sp-width: ${w}px; } body { padding-left: ${w}px !important; transition: padding-left .15s ease; }`
-      : `html { --pl-sp-width: ${w}px; } body { padding-right: ${w}px !important; transition: padding-right .15s ease; }`;
-    document.head.appendChild(st);
+      : `html { --pl-sp-width: ${w}px; } body { padding-right: ${w}px !important; transition: padding-right .15s ease; }`);
+    uiHost.style.setProperty('--pl-sp-width', `${w}px`);
     const vw = window.innerWidth;
     const all = document.body.getElementsByTagName('*');
     for (let i = 0; i < Math.min(all.length, 4000); i++) {
@@ -3072,13 +3177,13 @@
         xpModal.style.display = 'flex';
           const pvBg = U.effectiveBackdrop(el);
           const pvHex = pvBg ? U.toHex(pvBg, false) : '#1e293b';
-          xpModal.innerHTML = `<div class="pl-modal-card" style="width:min(1040px,95vw)">
+          xpModal.innerHTML = `<div class="pl-modal-card" role="dialog" aria-modal="true" aria-label="Export live preview" style="width:min(1040px,95vw)">
           <div class="pl-sp-sec-title"><span>Export Live Preview · ${vp} ${vw}×${vh} (${Math.round(zoom*100)}%)</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               ${['phone','tablet','desktop'].map(k => `<button class="pl-btn ${vp===k?'pl-btn-primary':''}" data-xpm-vp="${k}">${k}</button>`).join('')}
               <button class="pl-btn" id="pl-xpm-out">−</button>
               <button class="pl-btn" id="pl-xpm-in">+</button>
-              <button class="pl-btn" id="pl-xpm-close">✕</button>
+              <button class="pl-btn" id="pl-xpm-close" aria-label="Close preview">✕</button>
             </div>
           </div>
           <div style="overflow:auto;max-height:74vh;background:#1e293b;padding:12px;border-radius:10px">
@@ -3538,8 +3643,16 @@
       const tech = detectTech();
       body.innerHTML = `
         <div class="pl-sp-sec">
-          <div class="pl-sp-sec-title"><span>Site Capture</span><button type="button" class="pl-btn pl-btn-primary" id="pl-open-site-capture">Capture site…</button></div>
+          <div class="pl-sp-sec-title"><span>Site Capture</span><span style="display:inline-flex;gap:5px"><button type="button" class="pl-btn" id="pl-send-agent">Send to Agent</button><button type="button" class="pl-btn pl-btn-primary" id="pl-open-site-capture">Capture site…</button></span></div>
           <div class="pl-contrast-note">${S.siteCapture ? `Last scan: ${S.siteCapture.pages.filter(p => p.status === 'ok').length} page(s) merged · ${S.siteCapture.unified.palette.length} colors · ${S.siteCapture.unified.fonts.length} fonts` : 'Scan same-origin pages on this site and merge their colors, type, spacing, and tokens into one design system.'}</div>
+        </div>
+        <div class="pl-sp-sec">
+          <div class="pl-sp-sec-title"><span>QA Tools</span></div>
+          <div class="pl-site-actions wrap">
+            <button type="button" class="pl-btn" id="pl-open-visual-diff">Visual Diff</button>
+            <button type="button" class="pl-btn" id="pl-open-live-edit">Live Edit</button>
+            <button type="button" class="pl-btn pl-btn-primary" id="pl-open-qa-report">QA Report</button>
+          </div>
         </div>
         <div class="pl-sp-sec">
           <div class="pl-sp-sec-title"><span>Social Preview</span><span style="color:#94a3b8;font-size:10px">Facebook · LinkedIn · X</span></div>
@@ -3607,6 +3720,10 @@
         renderOffGrid();
       }));
       body.querySelector('#pl-open-site-capture')?.addEventListener('click', openSiteCapture);
+      body.querySelector('#pl-send-agent')?.addEventListener('click', () => pushAgentContext('page'));
+      body.querySelector('#pl-open-visual-diff')?.addEventListener('click', openVisualDiff);
+      body.querySelector('#pl-open-live-edit')?.addEventListener('click', openLiveEdit);
+      body.querySelector('#pl-open-qa-report')?.addEventListener('click', openQaReport);
       body.querySelector('#pl-copy-meta')?.addEventListener('click', () => { U.copyText(metaBlock); showToast('Copied meta tags'); });
       body.querySelectorAll('[data-social-img]').forEach(b => b.addEventListener('click', async () => {
         const c = socialCards[Number(b.dataset.socialImg)];
@@ -3740,8 +3857,8 @@
             }
           }
         } catch (_) {}
-        fontModal.innerHTML = `<div class="pl-modal-card">
-          <div class="pl-sp-sec-title"><span>${U.escHtml(f.name)}</span><button class="pl-btn" id="pl-fm-close">✕</button></div>
+        fontModal.innerHTML = `<div class="pl-modal-card" role="dialog" aria-modal="true" aria-label="Font details">
+          <div class="pl-sp-sec-title"><span>${U.escHtml(f.name)}</span><button class="pl-btn" id="pl-fm-close" aria-label="Close font details">✕</button></div>
           <div style="display:flex;gap:6px;align-items:center">
             <button class="pl-btn pl-btn-primary" data-fmtab="type">Type</button>
             <button class="pl-btn" data-fmtab="glyphs">Glyphs</button>
@@ -3797,8 +3914,8 @@
       body.querySelectorAll('[data-prev]').forEach(im => im.addEventListener('click', () => {
         const a = imgs[Number(im.dataset.prev)];
         assetModal.style.display = 'flex';
-        assetModal.innerHTML = `<div class="pl-modal-card">
-          <div class="pl-sp-sec-title"><span>${U.escHtml(a.name || U.realFileName(a.url))}</span><button class="pl-btn" id="pl-am-close">✕</button></div>
+        assetModal.innerHTML = `<div class="pl-modal-card" role="dialog" aria-modal="true" aria-label="Asset preview">
+          <div class="pl-sp-sec-title"><span>${U.escHtml(a.name || U.realFileName(a.url))}</span><button class="pl-btn" id="pl-am-close" aria-label="Close asset preview">✕</button></div>
           ${a.type==='VIDEO' ? `<video src="${U.escAttr(a.url)}" controls style="max-height:60vh;width:100%"></video>` : `<img src="${U.escAttr(a.url)}" style="max-height:60vh;object-fit:contain;background:#07090e;border-radius:8px">`}
         </div>`;
         assetModal.querySelector('#pl-am-close').addEventListener('click', () => { assetModal.style.display = 'none'; });
@@ -3925,10 +4042,9 @@
         const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'jpeg', quality: 85 });
         let freeze = null;
         if (shot && shot.url) {
-          freeze = mk('img', 'pl-anim-freeze'); freeze.src = shot.url; document.documentElement.appendChild(freeze);
+          freeze = mk('img', 'pl-anim-freeze'); freeze.src = shot.url; uiRoot.appendChild(freeze);
         }
-        const hideSb = mk('style'); hideSb.textContent = 'html{scrollbar-color:transparent transparent!important}html::-webkit-scrollbar{display:none!important}';
-        document.head.appendChild(hideSb);
+        const hideSb = adoptDocStyle(document, 'html{scrollbar-color:transparent transparent!important}html::-webkit-scrollbar{display:none!important}');
         let aborted = false;
         const onUser = e => { if (e.isTrusted && !U.isOwnUi(e.target)) aborted = true; };
         ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(ev => window.addEventListener(ev, onUser, { capture: true, passive: true }));
@@ -3995,7 +4111,7 @@
           for (const rc of rg.getClientRects()) {
             const box = mk('div', '', 'pl-font-box');
             box.style.cssText = `left:${rc.left}px;top:${rc.top}px;width:${rc.width}px;height:${rc.height}px;`;
-            document.documentElement.appendChild(box);
+            uiRoot.appendChild(box);
             fontBoxes.push(box);
           }
           break;
@@ -4019,7 +4135,7 @@
       md = window.PLDesign.markdown(model);
       tokens = window.PLDesign.designTokens(model);
     } catch (_) { showToast('Could not generate DESIGN.md on this page'); return; }
-    const previousFocus = document.activeElement;
+    const previousFocus = deepActive();
     const tabs = [['all', 'All'], ['colors', 'Colors'], ['typography', 'Fonts'], ['spacing', 'Spacing'],
       ['rounded', 'Radius'], ['shadows', 'Shadows'], ['components', 'Components'], ['exports', 'Exports']];
     const byteSize = new TextEncoder().encode(md).length;
@@ -4125,8 +4241,8 @@
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
       if (e.key === 'Tab') {
         const items = [...dsModal.querySelectorAll('button:not([disabled]), select:not([disabled]), [tabindex="0"]')].filter(el => el.tabIndex >= 0);
-        if (e.shiftKey && document.activeElement === items[0]) { e.preventDefault(); items.at(-1).focus(); }
-        else if (!e.shiftKey && document.activeElement === items.at(-1)) { e.preventDefault(); items[0].focus(); }
+        if (e.shiftKey && deepActive() === items[0]) { e.preventDefault(); items.at(-1).focus(); }
+        else if (!e.shiftKey && deepActive() === items.at(-1)) { e.preventDefault(); items[0].focus(); }
       }
     };
     dsModal.querySelector('#pl-ds-close').onclick = close;
@@ -4178,6 +4294,944 @@
       catch (_) { status.textContent = 'Token ZIP export failed.'; }
     };
     dsModal.querySelector('#pl-ds-close').focus();
+  }
+
+  // ── Local MCP / Agent Context ─────────────────────────────────
+  async function buildAgentContext(kind = 'page') {
+    let model = null, md = null, tokens = null, formats = null;
+    if (!window.PLDesign) await U.sendMsg({ type: 'PL_LOAD_DESIGN' });
+    if (window.PLDesign) {
+      try {
+        model = window.PLDesign.extract();
+        md = window.PLDesign.markdown(model);
+        tokens = window.PLDesign.designTokens(model, 28, 14, 18);
+        if (window.PLDesign.exportFormats) {
+          const rawFormats = window.PLDesign.exportFormats(model, md, tokens);
+          formats = Object.fromEntries(Object.entries(rawFormats).map(([k, v]) => [k, {
+            label: v.label, file: v.file, mime: v.mime, text: String(v.text || '').slice(0, 60000)
+          }]));
+        }
+      } catch (_) {}
+    }
+    let a11y = null;
+    try { a11y = serializeA11yReport(scanA11yPage()); } catch (_) {}
+    const cssInfo = scanCssSheetInfo();
+    const variables = { base: {}, light: {}, dark: {} };
+    for (const kindName of ['base', 'light', 'dark']) {
+      for (const [name, item] of Object.entries(cssInfo.vars[kindName] || {}).slice(0, 250)) {
+        variables[kindName][name] = item.resolved || item.raw;
+      }
+    }
+    let selection = null;
+    if (S.selectedEl && S.selectedEl.isConnected) {
+      const el = S.selectedEl;
+      try {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        const styleProps = ['display', 'position', 'width', 'height', 'padding', 'margin', 'gap', 'flex-direction', 'justify-content', 'align-items', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'background-color', 'border', 'border-radius', 'box-shadow', 'opacity', 'overflow'];
+        selection = {
+          selector: U.selectorOf(el),
+          tag: el.tagName.toLowerCase(),
+          text: (el.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 300),
+          box: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+          styles: Object.fromEntries(styleProps.map(p => [p, cs.getPropertyValue(p).trim()])),
+          matchedRules: collectMatchedCssRules(el).slice(0, 18)
+        };
+      } catch (_) {}
+    }
+    const vw = window.innerWidth;
+    const sw = Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0);
+    const overflow = { overflow: sw > vw + 2, scrollWidth: sw, viewportWidth: vw, delta: Math.max(0, sw - vw) };
+    let siteCapture = null;
+    if (S.siteCapture) {
+      const u = S.siteCapture.unified;
+      let siteTokens = null;
+      try { if (window.PLDesign) siteTokens = window.PLDesign.designTokens(u, 28, 14, 18); } catch (_) {}
+      siteCapture = {
+        pages: S.siteCapture.pages,
+        palette: (u.palette || []).slice(0, 32),
+        fonts: (u.fonts || []).slice(0, 8),
+        typeScale: (u.typeScale || []).slice(0, 16).map(t => ({ role: t.role, family: t.fam, size: t.size, weight: t.weight, lineHeight: t.lh })),
+        spacing: u.spacing, radii: u.radii, shadows: u.shadows, breakpoints: u.breakpoints,
+        gridBase: u.gridBase,
+        tokens: siteTokens
+      };
+    }
+    const liveEdits = typeof getLiveEditAgentSnapshot === 'function' ? getLiveEditAgentSnapshot() : null;
+    return {
+      version: 1,
+      kind,
+      generatedAt: new Date().toISOString(),
+      page: {
+        url: location.href,
+        title: document.title,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        scheme: model?.scheme || null,
+        overflow
+      },
+      selection,
+      design: model ? { tokens, designMd: md, exportFormats: formats } : null,
+      accessibility: a11y,
+      css: {
+        counts: cssInfo.counts,
+        breakpoints: cssInfo.breakpoints,
+        variableCount: Object.values(variables).reduce((n, obj) => n + Object.keys(obj).length, 0),
+        variables
+      },
+      siteCapture,
+      liveEdits,
+      visualDiff: diffState && diffState.lastDiff ? {
+        pct: Number(diffState.lastDiff.pct.toFixed(2)),
+        changed: diffState.lastDiff.changed,
+        covered: diffState.lastDiff.covered,
+        width: diffState.lastDiff.width,
+        height: diffState.lastDiff.height,
+        bbox: diffState.lastDiff.bbox,
+        reference: diffState.name,
+        at: new Date(diffState.lastDiff.at).toISOString()
+      } : null
+    };
+  }
+
+  async function pushAgentContext(kind = 'page') {
+    try {
+      const payload = await buildAgentContext(kind);
+      const res = await U.sendMsg({ type: 'PL_AGENT_PUSH', payload });
+      if (res && res.ok) {
+        showToast('Sent live page context to local bridge — your MCP agent can read it now', 3800);
+      } else {
+        showToast('Local bridge offline — run: node bridge/server.js', 3800);
+      }
+      return res;
+    } catch (err) {
+      showToast(`Agent push failed: ${(err && err.message) || err}`, 3600);
+      return { ok: false, error: String(err && err.message || err) };
+    }
+  }
+
+  // ── Visual Diff Overlay & Pixel Comparison ───────────────────
+  function loadDiffImage(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Image could not be loaded'));
+      img.src = url;
+    });
+  }
+
+  function applyDiffOverlay() {
+    if (!diffState || !diffState.img) {
+      diffLayer.style.display = 'none';
+      return;
+    }
+    diffImg.src = diffState.dataUrl;
+    diffImg.style.left = `${diffState.offsetX}px`;
+    diffImg.style.top = `${diffState.offsetY}px`;
+    diffImg.style.width = `${Math.max(20, Math.round(diffState.naturalW * diffState.scale))}px`;
+    diffImg.style.height = 'auto';
+    diffImg.style.opacity = String(diffState.opacity);
+    diffImg.style.mixBlendMode = diffState.blend;
+    diffLayer.style.display = diffState.visible ? 'block' : 'none';
+  }
+
+  function closeVisualDiff() {
+    if (diffState && diffState.previewUrl) {
+      try { URL.revokeObjectURL(diffState.previewUrl); } catch (_) {}
+    }
+    diffState = null;
+    diffLayer.style.display = 'none';
+    diffImg.removeAttribute('src');
+    diffModal.style.display = 'none';
+    diffModal.innerHTML = '';
+    diffModal.onclick = null;
+    syncToolbar();
+  }
+
+  async function loadDiffReference(name, dataUrl) {
+    const img = await loadDiffImage(dataUrl);
+    if (diffState && diffState.previewUrl) { try { URL.revokeObjectURL(diffState.previewUrl); } catch (_) {} }
+    const fit = Math.min(1, window.innerWidth / Math.max(1, img.naturalWidth));
+    diffState = {
+      name: name || 'reference',
+      dataUrl,
+      img,
+      naturalW: img.naturalWidth,
+      naturalH: img.naturalHeight,
+      scale: fit >= 0.999 ? 1 : Math.round(fit * 1000) / 1000,
+      opacity: 0.5,
+      blend: 'normal',
+      offsetX: 0,
+      offsetY: 0,
+      visible: true,
+      lastDiff: null,
+      previewUrl: null
+    };
+    applyDiffOverlay();
+    syncVisualDiffSheet();
+    return diffState;
+  }
+
+  function syncVisualDiffSheet() {
+    if (!diffModal || diffModal.style.display !== 'flex') return;
+    const s = diffState;
+    const setVal = (id, val) => { const el = diffModal.querySelector(id); if (el && deepActive() !== el) el.value = val; };
+    const setText = (id, val) => { const el = diffModal.querySelector(id); if (el) el.textContent = val; };
+    if (!s) {
+      setText('#pl-diff-filename', 'No reference image loaded');
+      const cap = diffModal.querySelector('#pl-diff-capture');
+      if (cap) cap.disabled = true;
+      diffLayer.style.display = 'none';
+      return;
+    }
+    setText('#pl-diff-filename', `${s.name} · ${s.naturalW} × ${s.naturalH}px`);
+    setVal('#pl-diff-opacity', Math.round(s.opacity * 100));
+    setText('#pl-diff-opacity-val', `${Math.round(s.opacity * 100)}%`);
+    setVal('#pl-diff-scale', Math.round(s.scale * 1000) / 10);
+    setVal('#pl-diff-x', Math.round(s.offsetX));
+    setVal('#pl-diff-y', Math.round(s.offsetY));
+    const blend = diffModal.querySelector('#pl-diff-blend'); if (blend) blend.value = s.blend;
+    const vis = diffModal.querySelector('#pl-diff-visible'); if (vis) vis.checked = s.visible;
+    const cap = diffModal.querySelector('#pl-diff-capture'); if (cap) cap.disabled = false;
+    applyDiffOverlay();
+  }
+
+  function openVisualDiff() {
+    diffModal.style.display = 'flex';
+    syncToolbar();
+    diffModal.onclick = e => { if (e.target === diffModal) closeVisualDiff(); };
+    diffModal.innerHTML = `<div class="pl-modal-card pl-diff-card" role="dialog" aria-modal="true" aria-label="Visual Diff">
+      <div class="pl-sp-sec-title"><span>Visual Diff</span><button type="button" class="pl-btn" id="pl-diff-close" aria-label="Close visual diff">✕</button></div>
+      <div class="pl-contrast-note">Load a Figma export or screenshot, align it over the live page, then capture a local pixel-diff report. Nothing leaves your browser.</div>
+      <div class="pl-diff-form">
+        <label class="pl-field">Reference image (PNG, JPG, WebP) <input type="file" id="pl-diff-file" accept="image/png,image/jpeg,image/webp"></label>
+        <div class="pl-contrast-note" id="pl-diff-filename">No reference image loaded</div>
+        <div class="pl-diff-grid">
+          <label class="pl-field">Blend
+            <select id="pl-diff-blend">
+              <option value="normal">Overlay (opacity)</option>
+              <option value="difference">Difference</option>
+              <option value="exclusion">Exclusion</option>
+            </select>
+          </label>
+          <label class="pl-field">Scale % <input type="number" id="pl-diff-scale" min="10" max="400" step="1" value="100"></label>
+          <label class="pl-field">Offset X <input type="number" id="pl-diff-x" step="1" value="0"></label>
+          <label class="pl-field">Offset Y <input type="number" id="pl-diff-y" step="1" value="0"></label>
+          <label class="pl-field pl-diff-wide">Opacity <span class="pl-diff-range"><input type="range" id="pl-diff-opacity" min="0" max="100" value="50"><span id="pl-diff-opacity-val">50%</span></span></label>
+          <label class="pl-check pl-diff-wide"><input type="checkbox" id="pl-diff-visible" checked> Show overlay on page</label>
+        </div>
+        <div class="pl-site-actions">
+          <button type="button" class="pl-btn pl-btn-primary" id="pl-diff-capture" disabled>Capture diff report</button>
+          <button type="button" class="pl-btn" id="pl-diff-reset">Reset alignment</button>
+        </div>
+        <div class="pl-site-status" id="pl-diff-status" role="status" aria-live="polite"></div>
+        <div id="pl-diff-result" class="pl-diff-result" hidden>
+          <div id="pl-diff-summary"></div>
+          <img id="pl-diff-preview" alt="Visual diff preview">
+          <div class="pl-site-actions">
+            <button type="button" class="pl-btn pl-btn-primary" id="pl-diff-dl">Download diff PNG</button>
+            <button type="button" class="pl-btn" id="pl-diff-annotate">Open in Annotator</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+    const status = diffModal.querySelector('#pl-diff-status');
+    diffModal.querySelector('#pl-diff-close').onclick = closeVisualDiff;
+    diffModal.querySelector('#pl-diff-file').addEventListener('change', async e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result);
+          r.onerror = () => reject(new Error('Could not read image file'));
+          r.readAsDataURL(file);
+        });
+        await loadDiffReference(file.name, dataUrl);
+        status.textContent = 'Reference loaded. Adjust blend, opacity, scale or offset to align it with the page.';
+      } catch (err) {
+        status.textContent = `Could not load image: ${(err && err.message) || err}`;
+      }
+    });
+    const onInput = () => {
+      if (!diffState) return;
+      diffState.blend = diffModal.querySelector('#pl-diff-blend').value;
+      diffState.opacity = U.clamp(Number(diffModal.querySelector('#pl-diff-opacity').value) / 100, 0, 1);
+      diffState.scale = U.clamp(Number(diffModal.querySelector('#pl-diff-scale').value) / 100, 0.1, 4);
+      diffState.offsetX = Number(diffModal.querySelector('#pl-diff-x').value) || 0;
+      diffState.offsetY = Number(diffModal.querySelector('#pl-diff-y').value) || 0;
+      diffState.visible = diffModal.querySelector('#pl-diff-visible').checked;
+      diffModal.querySelector('#pl-diff-opacity-val').textContent = `${Math.round(diffState.opacity * 100)}%`;
+      applyDiffOverlay();
+    };
+    ['#pl-diff-blend', '#pl-diff-opacity', '#pl-diff-scale', '#pl-diff-x', '#pl-diff-y', '#pl-diff-visible'].forEach(sel => {
+      const el = diffModal.querySelector(sel);
+      el.addEventListener('input', onInput);
+      el.addEventListener('change', onInput);
+    });
+    diffModal.querySelector('#pl-diff-reset').onclick = () => {
+      if (!diffState) return;
+      const fit = Math.min(1, window.innerWidth / Math.max(1, diffState.naturalW));
+      diffState.scale = fit >= 0.999 ? 1 : Math.round(fit * 1000) / 1000;
+      diffState.offsetX = 0; diffState.offsetY = 0; diffState.opacity = 0.5; diffState.blend = 'normal'; diffState.visible = true;
+      syncVisualDiffSheet();
+      status.textContent = 'Alignment reset.';
+    };
+    diffModal.querySelector('#pl-diff-capture').onclick = () => captureVisualDiff();
+    diffModal.querySelector('#pl-diff-dl').onclick = async () => {
+      if (!diffState?.lastDiff?.blob) return;
+      const slug = location.hostname.replace(/[^a-z0-9.-]/gi, '-') || 'page';
+      const ok = await U.saveBlob(diffState.lastDiff.blob, `${slug}-visual-diff.png`);
+      status.textContent = ok ? `Saved ${slug}-visual-diff.png.` : 'Download failed.';
+    };
+    diffModal.querySelector('#pl-diff-annotate').onclick = async () => {
+      if (!diffState?.lastDiff?.blob) return;
+      const dataUrl = await blobToDataUrl(diffState.lastDiff.blob);
+      closeVisualDiff();
+      await openAnnotator(dataUrl, 'visual-diff.png');
+    };
+    syncVisualDiffSheet();
+    diffModal.querySelector('#pl-diff-close').focus();
+  }
+
+  async function captureVisualDiff() {
+    if (!diffState || !diffState.img) return null;
+    const status = diffModal.querySelector('#pl-diff-status');
+    if (status) status.textContent = 'Capturing live page…';
+    const uiNodes = [bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, scanLine, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, siteModal, diffLayer, diffModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl].filter(Boolean);
+    const prev = uiNodes.map(n => n.style.visibility);
+    uiNodes.forEach(n => { n.style.visibility = 'hidden'; });
+    let shotUrl = null;
+    try {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const shot = await U.sendMsg({ type: 'PL_CAPTURE_TAB', format: 'png' });
+      shotUrl = shot && (shot.url || shot.dataUrl);
+    } finally {
+      uiNodes.forEach((n, i) => { n.style.visibility = prev[i]; });
+    }
+    if (!shotUrl) {
+      if (status) status.textContent = 'Could not capture the current tab.';
+      return null;
+    }
+    const liveImg = await loadDiffImage(shotUrl);
+    const W = liveImg.naturalWidth || liveImg.width;
+    const H = liveImg.naturalHeight || liveImg.height;
+    const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(liveImg, 0, 0, W, H);
+    const liveData = ctx.getImageData(0, 0, W, H);
+    const factor = W / Math.max(1, window.innerWidth);
+    const refCanvas = document.createElement('canvas'); refCanvas.width = W; refCanvas.height = H;
+    const rctx = refCanvas.getContext('2d', { willReadFrequently: true });
+    rctx.imageSmoothingQuality = 'high';
+    rctx.drawImage(diffState.img, diffState.offsetX * factor, diffState.offsetY * factor,
+      diffState.naturalW * diffState.scale * factor, diffState.naturalH * diffState.scale * factor);
+    const refData = rctx.getImageData(0, 0, W, H);
+    const outImg = ctx.createImageData(W, H);
+    const out = outImg.data;
+    let changed = 0, covered = 0;
+    let minX = W, minY = H, maxX = -1, maxY = -1;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const ra = refData.data[i + 3];
+        if (ra < 12) {
+          const g = Math.round((liveData.data[i] * 0.3 + liveData.data[i + 1] * 0.59 + liveData.data[i + 2] * 0.11) * 0.55);
+          out[i] = g; out[i + 1] = g; out[i + 2] = g; out[i + 3] = 255;
+          continue;
+        }
+        covered++;
+        const dr = Math.abs(liveData.data[i] - refData.data[i]);
+        const dg = Math.abs(liveData.data[i + 1] - refData.data[i + 1]);
+        const db = Math.abs(liveData.data[i + 2] - refData.data[i + 2]);
+        if (dr + dg + db > 50) {
+          changed++;
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+          out[i] = Math.min(255, 150 + dr * 2); out[i + 1] = Math.min(255, 45 + dg); out[i + 2] = Math.min(255, 45 + db); out[i + 3] = 255;
+        } else {
+          const g = Math.round((liveData.data[i] * 0.3 + liveData.data[i + 1] * 0.59 + liveData.data[i + 2] * 0.11) * 0.7);
+          out[i] = g; out[i + 1] = g; out[i + 2] = g; out[i + 3] = 255;
+        }
+      }
+    }
+    const outCanvas = document.createElement('canvas'); outCanvas.width = W; outCanvas.height = H;
+    outCanvas.getContext('2d').putImageData(outImg, 0, 0);
+    const blob = await new Promise(res => outCanvas.toBlob(res, 'image/png'));
+    if (!blob) { if (status) status.textContent = 'Could not encode diff image.'; return null; }
+    if (diffState.previewUrl) { try { URL.revokeObjectURL(diffState.previewUrl); } catch (_) {} }
+    const previewUrl = URL.createObjectURL(blob);
+    const pct = covered ? (changed / covered * 100) : 0;
+    const bbox = maxX >= 0 ? { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 } : null;
+    diffState.previewUrl = previewUrl;
+    diffState.lastDiff = { blob, previewUrl, pct, changed, covered, width: W, height: H, bbox, at: Date.now() };
+    const resultEl = diffModal.querySelector('#pl-diff-result');
+    if (resultEl) {
+      resultEl.hidden = false;
+      diffModal.querySelector('#pl-diff-summary').textContent = `${pct.toFixed(2)}% changed · ${changed} of ${covered} covered pixels differ${bbox ? ` · change box ${bbox.width}×${bbox.height} at (${bbox.x}, ${bbox.y})` : ''}`;
+      diffModal.querySelector('#pl-diff-preview').src = previewUrl;
+    }
+    if (status) status.textContent = `Diff ready — ${pct.toFixed(2)}% of covered pixels changed.`;
+    return diffState.lastDiff;
+  }
+
+  // ── Live Edit Mode (temporary on-page changes) ────────────────
+  function openLiveEdit() {
+    if (S.editOpen) { editModal.style.display = 'flex'; return; }
+    if (S.mode === 'figma') setElementCapture(false);
+    S.mode = 'inspect';
+    S.paused = false;
+    S.editOpen = true;
+    if (!liveEditState) {
+      liveEditState = {
+        originals: new Map(),
+        applied: [],
+        undone: [],
+        currentEl: S.selectedEl && S.selectedEl.isConnected ? S.selectedEl : null,
+        moveX: 0,
+        moveY: 0,
+        syncing: false
+      };
+    } else if (S.selectedEl && S.selectedEl.isConnected) {
+      liveEditState.currentEl = S.selectedEl;
+    }
+    editModal.style.display = 'flex';
+    editModal.onclick = e => { if (e.target === editModal) closeLiveEdit(); };
+    renderLiveEditSheet();
+    refreshLiveEditSelection();
+    renderLiveEditDiff();
+    syncToolbar();
+    showToast(liveEditState.applied.length ? 'Live Edit: your edits are still on the page until refresh or Restore page' : 'Live Edit: click an element on the page, then change values', 3200);
+  }
+
+  function restoreAllLiveEdits() {
+    if (!liveEditState) return;
+    for (const [el, orig] of liveEditState.originals.entries()) {
+      if (!el || !el.isConnected) continue;
+      if (orig.style === null || orig.style === undefined) el.removeAttribute('style');
+      else el.setAttribute('style', orig.style);
+      if (orig.text !== undefined && el.children.length === 0) el.textContent = orig.text;
+    }
+    liveEditState.originals.clear();
+    liveEditState.applied = [];
+    liveEditState.undone = [];
+  }
+
+  function closeLiveEdit() {
+    if (!S.editOpen && editModal.style.display === 'none') return;
+    const hadEdits = Boolean(liveEditState && liveEditState.applied.length);
+    S.editOpen = false;
+    // Keep liveEditState and the DOM changes: edits stay on the page until
+    // the user clicks Restore page or refreshes/navigates the tab.
+    editModal.style.display = 'none';
+    editModal.innerHTML = '';
+    editModal.onclick = null;
+    syncToolbar();
+    if (hadEdits && S.active) showToast('Live edits stay on the page until refresh or Restore page', 3000);
+  }
+
+  function captureLiveOriginal(el) {
+    if (!liveEditState || liveEditState.originals.has(el)) return;
+    liveEditState.originals.set(el, {
+      style: el.getAttribute('style'),
+      text: el.children.length === 0 ? el.textContent : undefined
+    });
+  }
+
+  function recordLiveChange(el, prop, before, after, applyFn, revertFn) {
+    if (!liveEditState) return;
+    captureLiveOriginal(el);
+    liveEditState.applied.push({
+      el, selector: U.selectorOf(el), prop, before, after, applyFn, revertFn
+    });
+    liveEditState.undone = [];
+    renderLiveEditDiff();
+  }
+
+  function applyLiveStyle(prop, value) {
+    if (!liveEditState || !liveEditState.currentEl) return;
+    const el = liveEditState.currentEl;
+    captureLiveOriginal(el);
+    const before = el.style.getPropertyValue(prop);
+    const after = value === '' || value == null ? '' : String(value);
+    if (before === after) return;
+    const applyFn = () => { if (after === '') el.style.removeProperty(prop); else el.style.setProperty(prop, after); };
+    const revertFn = () => { if (before) el.style.setProperty(prop, before); else el.style.removeProperty(prop); };
+    applyFn();
+    recordLiveChange(el, prop, before, after, applyFn, revertFn);
+  }
+
+  function applyLiveText(value) {
+    if (!liveEditState || !liveEditState.currentEl) return;
+    const el = liveEditState.currentEl;
+    if (el.children.length > 0) return;
+    captureLiveOriginal(el);
+    const before = el.textContent;
+    const after = String(value);
+    if (before === after) return;
+    const applyFn = () => { el.textContent = after; };
+    const revertFn = () => { el.textContent = before; };
+    applyFn();
+    recordLiveChange(el, 'text', before, after, applyFn, revertFn);
+  }
+
+  function undoLiveEdit() {
+    if (!liveEditState || !liveEditState.applied.length) return;
+    const c = liveEditState.applied.pop();
+    c.revertFn();
+    liveEditState.undone.push(c);
+    renderLiveEditDiff();
+  }
+
+  function redoLiveEdit() {
+    if (!liveEditState || !liveEditState.undone.length) return;
+    const c = liveEditState.undone.pop();
+    c.applyFn();
+    liveEditState.applied.push(c);
+    renderLiveEditDiff();
+  }
+
+  function resetLiveElement() {
+    if (!liveEditState || !liveEditState.currentEl) return;
+    const el = liveEditState.currentEl;
+    const orig = liveEditState.originals.get(el);
+    const kept = [];
+    for (let i = liveEditState.applied.length - 1; i >= 0; i--) {
+      const c = liveEditState.applied[i];
+      if (c.el === el) c.revertFn(); else kept.unshift(c);
+    }
+    liveEditState.applied = kept;
+    liveEditState.undone = [];
+    if (orig) {
+      if (orig.style === null || orig.style === undefined) el.removeAttribute('style');
+      else el.setAttribute('style', orig.style);
+      if (orig.text !== undefined && el.children.length === 0) el.textContent = orig.text;
+      liveEditState.originals.delete(el);
+    }
+    refreshLiveEditSelection();
+    renderLiveEditDiff();
+  }
+
+  function revertLiveChangeAt(index) {
+    if (!liveEditState) return;
+    const c = liveEditState.applied[index];
+    if (!c) return;
+    c.revertFn();
+    liveEditState.applied.splice(index, 1);
+    liveEditState.undone = [];
+    renderLiveEditDiff();
+    refreshLiveEditSelection();
+  }
+
+  function hexForInput(raw) {
+    const c = U.parseColor(raw);
+    if (!c || c.a < 0.02) return '#000000';
+    return U.toHex(c, false);
+  }
+
+  function refreshLiveEditSelection() {
+    if (!S.editOpen || !liveEditState || editModal.style.display !== 'flex') return;
+    const el = S.selectedEl && S.selectedEl.isConnected ? S.selectedEl : null;
+    liveEditState.currentEl = el;
+    liveEditState.moveX = 0;
+    liveEditState.moveY = 0;
+    liveEditState.syncing = true;
+    const sheet = editModal;
+    const selName = sheet.querySelector('#pl-ed-sel');
+    const sizeEl = sheet.querySelector('#pl-ed-size');
+    const disable = !el;
+    sheet.querySelectorAll('[data-ed-prop]').forEach(input => { input.disabled = disable; });
+    const textInput = sheet.querySelector('#pl-ed-text');
+    if (!el) {
+      if (selName) selName.textContent = 'Click any element on the page';
+      if (sizeEl) sizeEl.textContent = '';
+      if (textInput) { textInput.disabled = true; textInput.value = ''; textInput.placeholder = 'Text-only elements'; }
+      setLiveEditDiffButtons();
+      liveEditState.syncing = false;
+      return;
+    }
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    if (selName) selName.textContent = `${U.selectorOf(el)} · ${el.tagName.toLowerCase()}`;
+    if (sizeEl) sizeEl.textContent = `${Math.round(r.width)} × ${Math.round(r.height)}px`;
+    const setVal = (sel, val) => { const i = sheet.querySelector(sel); if (i) i.value = val; };
+    setVal('#pl-ed-bg', hexForInput(cs.backgroundColor));
+    setVal('#pl-ed-color', hexForInput(cs.color));
+    setVal('#pl-ed-font-size', Math.round(parseFloat(cs.fontSize) || 16));
+    const fw = parseInt(cs.fontWeight, 10) || 400;
+    const fwSel = sheet.querySelector('#pl-ed-font-weight');
+    if (fwSel) {
+      const wanted = String([100,200,300,400,500,600,700,800,900].reduce((a, b) => Math.abs(b - fw) < Math.abs(a - fw) ? b : a, 400));
+      if ([...fwSel.options].some(o => o.value === wanted)) fwSel.value = wanted;
+    }
+    const pxNum = v => Math.round(parseFloat(v) || 0);
+    setVal('#pl-ed-padding', pxNum(cs.paddingTop));
+    setVal('#pl-ed-margin', pxNum(cs.marginTop));
+    setVal('#pl-ed-gap', pxNum(cs.gap === 'normal' ? 0 : cs.gap));
+    setVal('#pl-ed-radius', pxNum(cs.borderTopLeftRadius));
+    setVal('#pl-ed-width', Math.round(r.width));
+    setVal('#pl-ed-height', Math.round(r.height));
+    setVal('#pl-ed-move-x', 0);
+    setVal('#pl-ed-move-y', 0);
+    const op = Math.round((Number(cs.opacity) || 1) * 100);
+    setVal('#pl-ed-opacity', op);
+    sheet.querySelector('#pl-ed-opacity-val').textContent = `${op}%`;
+    if (textInput) {
+      const textOnly = el.children.length === 0;
+      textInput.disabled = !textOnly;
+      textInput.value = textOnly ? (el.textContent || '') : '';
+      textInput.placeholder = textOnly ? 'Element text' : 'Text edit only for text-only elements';
+    }
+    liveEditState.syncing = false;
+    setLiveEditDiffButtons();
+  }
+
+  function liveEditCssDiff() {
+    if (!liveEditState || !liveEditState.applied.length) return '';
+    const groups = new Map();
+    const textNotes = [];
+    for (const c of liveEditState.applied) {
+      if (c.prop === 'text') { textNotes.push(`/* ${c.selector} text: ${JSON.stringify(c.before)} -> ${JSON.stringify(c.after)} */`); continue; }
+      if (!groups.has(c.el)) groups.set(c.el, { selector: c.selector, props: new Map() });
+      groups.get(c.el).props.set(c.prop, c.after);
+    }
+    const blocks = [...groups.values()].map(g => `${g.selector} {\n${[...g.props].map(([p, v]) => `  ${p}: ${v};`).join('\n')}\n}`);
+    return `/* PixelLens Live Edit — preview-only changes on ${location.hostname} */\n${textNotes.join('\n')}${textNotes.length ? '\n' : ''}${blocks.join('\n\n')}${blocks.length ? '\n' : ''}`;
+  }
+
+  function liveEditTailwindDiff() {
+    if (!liveEditState || !liveEditState.applied.length) return '';
+    const map = {
+      'background-color': v => `bg-[${v}]`, color: v => `text-[${v}]`, 'font-size': v => `text-[${v}]`,
+      'font-weight': v => `font-[${v}]`, padding: v => `p-[${v}]`, margin: v => `m-[${v}]`, gap: v => `gap-[${v}]`,
+      'border-radius': v => `rounded-[${v}]`, opacity: v => `opacity-[${v}]`, width: v => `w-[${v}]`, height: v => `h-[${v}]`,
+      transform: v => `[transform:${String(v).replace(/\s+/g, '_')}]`
+    };
+    const groups = new Map();
+    for (const c of liveEditState.applied) {
+      if (c.prop === 'text') continue;
+      const fn = map[c.prop];
+      if (!fn) continue;
+      if (!groups.has(c.el)) groups.set(c.el, { selector: c.selector, classes: [] });
+      const g = groups.get(c.el);
+      const cls = fn(c.after);
+      if (!g.classes.includes(cls)) g.classes.push(cls);
+    }
+    return [...groups.values()].map(g => `${g.selector}: className="${g.classes.join(' ')}"`).join('\n');
+  }
+
+  function liveEditPrompt() {
+    if (!liveEditState || !liveEditState.applied.length) return 'No live edits recorded.';
+    const lines = [`I made temporary visual edits in PixelLens Live Edit on ${location.href}.`, 'Apply equivalent code changes:', ''];
+    for (const c of liveEditState.applied) {
+      lines.push(`- \`${c.selector}\`: change \`${c.prop}\` from \`${c.before || 'unset'}\` to \`${c.after}\``);
+    }
+    lines.push('', 'Keep these edits consistent with the existing design tokens and responsive breakpoints.');
+    return lines.join('\n');
+  }
+
+  function setLiveEditDiffButtons() {
+    if (!liveEditState) return;
+    const sheet = editModal;
+    const u = sheet.querySelector('#pl-ed-undo'); if (u) u.disabled = !liveEditState.applied.length;
+    const r = sheet.querySelector('#pl-ed-redo'); if (r) r.disabled = !liveEditState.undone.length;
+    const hasSel = Boolean(liveEditState.currentEl);
+    const re = sheet.querySelector('#pl-ed-reset-el'); if (re) re.disabled = !hasSel;
+    const ra = sheet.querySelector('#pl-ed-reset-all'); if (ra) ra.disabled = !liveEditState.applied.length;
+    const n = sheet.querySelector('#pl-ed-count'); if (n) n.textContent = String(liveEditState.applied.length);
+  }
+
+  function renderLiveEditDiff() {
+    if (!liveEditState || editModal.style.display !== 'flex') return;
+    const list = editModal.querySelector('#pl-ed-diff');
+    if (!list) return;
+    list.innerHTML = liveEditState.applied.length ? liveEditState.applied.map((c, i) => `<button type="button" class="pl-ed-row" data-ed-revert="${i}" title="Revert this change"><span><strong>${U.escHtml(c.selector)}</strong><small>${U.escHtml(c.prop)}: ${U.escHtml(String(c.before || '∅'))} → ${U.escHtml(String(c.after))}</small></span><span>↺</span></button>`).join('') : '<div class="pl-contrast-note">No changes yet. Click an element and adjust a field above.</div>';
+    list.querySelectorAll('[data-ed-revert]').forEach(btn => btn.addEventListener('click', () => revertLiveChangeAt(Number(btn.dataset.edRevert))));
+    setLiveEditDiffButtons();
+  }
+
+  function renderLiveEditSheet() {
+    editModal.innerHTML = `<div class="pl-modal-card pl-edit-card" role="dialog" aria-modal="true" aria-label="Live Edit">
+      <div class="pl-sp-sec-title"><span>Live Edit</span><button type="button" class="pl-btn" id="pl-ed-close" aria-label="Close live edit">✕</button></div>
+      <div class="pl-contrast-note">Edits stay on this page until you click <b>Restore page</b> or refresh/navigate the tab — even after closing PixelLens or this sheet. Click any element to select it, then change values.</div>
+      <div class="pl-ed-selected"><strong id="pl-ed-sel">Click any element on the page</strong><span id="pl-ed-size"></span></div>
+      <div class="pl-ed-form">
+        <label class="pl-field">Text content <textarea id="pl-ed-text" rows="2" placeholder="Text-only elements"></textarea></label>
+        <div class="pl-diff-grid">
+          <label class="pl-field">Background <input type="color" id="pl-ed-bg" data-ed-prop="background-color"></label>
+          <label class="pl-field">Text color <input type="color" id="pl-ed-color" data-ed-prop="color"></label>
+          <label class="pl-field">Font size (px) <input type="number" id="pl-ed-font-size" data-ed-prop="font-size" min="4" max="300" step="1"></label>
+          <label class="pl-field">Font weight <select id="pl-ed-font-weight" data-ed-prop="font-weight">${[300,400,500,600,700,800,900].map(w => `<option value="${w}">${w}</option>`).join('')}</select></label>
+          <label class="pl-field">Padding (px) <input type="number" id="pl-ed-padding" data-ed-prop="padding" step="1"></label>
+          <label class="pl-field">Margin (px) <input type="number" id="pl-ed-margin" data-ed-prop="margin" step="1"></label>
+          <label class="pl-field">Gap (px) <input type="number" id="pl-ed-gap" data-ed-prop="gap" step="1"></label>
+          <label class="pl-field">Radius (px) <input type="number" id="pl-ed-radius" data-ed-prop="border-radius" step="1"></label>
+          <label class="pl-field">Width (px) <input type="number" id="pl-ed-width" data-ed-prop="width" step="1"></label>
+          <label class="pl-field">Height (px) <input type="number" id="pl-ed-height" data-ed-prop="height" step="1"></label>
+          <label class="pl-field">Move X (px) <input type="number" id="pl-ed-move-x" step="1" value="0"></label>
+          <label class="pl-field">Move Y (px) <input type="number" id="pl-ed-move-y" step="1" value="0"></label>
+          <label class="pl-field pl-diff-wide">Opacity <span class="pl-diff-range"><input type="range" id="pl-ed-opacity" min="0" max="100" value="100"><span id="pl-ed-opacity-val">100%</span></span></label>
+        </div>
+        <div class="pl-site-actions">
+          <button type="button" class="pl-btn" id="pl-ed-undo" disabled>Undo</button>
+          <button type="button" class="pl-btn" id="pl-ed-redo" disabled>Redo</button>
+          <button type="button" class="pl-btn" id="pl-ed-reset-el">Reset element</button>
+          <button type="button" class="pl-btn" id="pl-ed-reset-all">Restore page</button>
+        </div>
+        <div class="pl-sp-sec-title"><span>Changes (<span id="pl-ed-count">0</span>)</span></div>
+        <div id="pl-ed-diff" class="pl-ed-diff"></div>
+        <div class="pl-site-actions wrap">
+          <button type="button" class="pl-btn" id="pl-ed-copy-css">Copy CSS diff</button>
+          <button type="button" class="pl-btn" id="pl-ed-copy-tailwind">Copy Tailwind</button>
+          <button type="button" class="pl-btn pl-btn-primary" id="pl-ed-copy-prompt">Copy AI prompt</button>
+        </div>
+        <div class="pl-site-status" id="pl-ed-status" role="status" aria-live="polite"></div>
+      </div>
+    </div>`;
+    const sheet = editModal;
+    const status = sheet.querySelector('#pl-ed-status');
+    sheet.querySelector('#pl-ed-close').onclick = closeLiveEdit;
+    sheet.querySelector('#pl-ed-text').addEventListener('change', e => {
+      applyLiveText(e.target.value);
+      status.textContent = 'Text updated (temporary until close/reload).';
+    });
+    const numberSuffix = { 'font-size': 'px', padding: 'px', margin: 'px', gap: 'px', 'border-radius': 'px', width: 'px', height: 'px' };
+    sheet.querySelectorAll('[data-ed-prop]').forEach(input => {
+      input.addEventListener('change', e => {
+        const prop = e.target.dataset.edProp;
+        let val = e.target.value;
+        if (numberSuffix[prop]) {
+          if (val === '') { applyLiveStyle(prop, ''); return; }
+          val = `${Number(val) || 0}${numberSuffix[prop]}`;
+        }
+        applyLiveStyle(prop, val);
+        status.textContent = 'Change applied (temporary until close/reload).';
+      });
+    });
+    const opInput = sheet.querySelector('#pl-ed-opacity');
+    opInput.addEventListener('input', e => { sheet.querySelector('#pl-ed-opacity-val').textContent = `${e.target.value}%`; });
+    opInput.addEventListener('change', e => { applyLiveStyle('opacity', String(U.clamp(Number(e.target.value) / 100, 0, 1))); status.textContent = 'Opacity applied (temporary).'; });
+    const moveX = sheet.querySelector('#pl-ed-move-x');
+    const moveY = sheet.querySelector('#pl-ed-move-y');
+    const syncMove = () => {
+      if (!liveEditState || !liveEditState.currentEl) return;
+      liveEditState.moveX = Number(moveX.value) || 0;
+      liveEditState.moveY = Number(moveY.value) || 0;
+      applyLiveStyle('transform', `translate(${liveEditState.moveX}px, ${liveEditState.moveY}px)`);
+      status.textContent = 'Move applied (temporary).';
+    };
+    moveX.addEventListener('change', syncMove);
+    moveY.addEventListener('change', syncMove);
+    sheet.querySelector('#pl-ed-undo').onclick = undoLiveEdit;
+    sheet.querySelector('#pl-ed-redo').onclick = redoLiveEdit;
+    sheet.querySelector('#pl-ed-reset-el').onclick = () => { resetLiveElement(); status.textContent = 'Selected element restored.'; };
+    sheet.querySelector('#pl-ed-reset-all').onclick = () => { restoreAllLiveEdits(); refreshLiveEditSelection(); renderLiveEditDiff(); status.textContent = 'Page restored to original.'; showToast('Page restored to original'); };
+    sheet.querySelector('#pl-ed-copy-css').onclick = async () => {
+      const css = liveEditCssDiff();
+      if (!css) { status.textContent = 'No changes to copy.'; return; }
+      const ok = await U.copyText(css);
+      status.textContent = ok ? 'CSS diff copied.' : 'Copy failed.';
+      showToast(ok ? 'Copied CSS diff' : 'Copy failed');
+    };
+    sheet.querySelector('#pl-ed-copy-tailwind').onclick = async () => {
+      const tw = liveEditTailwindDiff();
+      if (!tw) { status.textContent = 'No Tailwind-style changes to copy.'; return; }
+      const ok = await U.copyText(tw);
+      status.textContent = ok ? 'Tailwind diff copied.' : 'Copy failed.';
+      showToast(ok ? 'Copied Tailwind diff' : 'Copy failed');
+    };
+    sheet.querySelector('#pl-ed-copy-prompt').onclick = async () => {
+      const prompt = liveEditPrompt();
+      const ok = await U.copyText(prompt);
+      status.textContent = ok ? 'AI prompt copied.' : 'Copy failed.';
+      showToast(ok ? 'Copied AI prompt' : 'Copy failed');
+    };
+    renderLiveEditDiff();
+  }
+
+  function getLiveEditAgentSnapshot() {
+    if (!liveEditState) return null;
+    return {
+      active: Boolean(S.editOpen),
+      url: location.href,
+      selected: liveEditState.currentEl ? U.selectorOf(liveEditState.currentEl) : null,
+      changes: liveEditState.applied.map(c => ({ selector: c.selector, property: c.prop, before: c.before, after: c.after }))
+    };
+  }
+
+  // ── Unified QA Report ─────────────────────────────────────────
+  function closeQaReport() {
+    reportModal.style.display = 'none';
+    reportModal.innerHTML = '';
+    reportModal.onclick = null;
+    syncToolbar();
+  }
+
+  async function buildQaReport() {
+    const context = await buildAgentContext('report');
+    return {
+      version: 1,
+      generatedAt: new Date().toISOString(),
+      page: context.page,
+      selection: context.selection,
+      accessibility: context.accessibility,
+      css: context.css,
+      siteCapture: context.siteCapture,
+      liveEdits: context.liveEdits,
+      visualDiff: context.visualDiff
+    };
+  }
+
+  function qaReportMarkdown(r) {
+    const lines = [
+      `# PixelLens QA Report — ${r.page?.title || '(untitled)'}`,
+      '',
+      `- **URL:** ${r.page?.url || ''}`,
+      `- **Viewport:** ${r.page?.viewport?.width || '?'}×${r.page?.viewport?.height || '?'}${r.page?.scheme ? ` (${r.page.scheme})` : ''}`,
+      `- **Generated:** ${r.generatedAt}`,
+      '',
+      '## Overview'
+    ];
+    const ov = r.page?.overflow;
+    lines.push(ov ? (ov.overflow ? `- **Overflow:** horizontal overflow +${ov.delta}px (${ov.scrollWidth}px page in ${ov.viewportWidth}px viewport)` : '- **Overflow:** none at current viewport') : '- **Overflow:** not measured');
+    if (r.accessibility) lines.push(`- **Accessibility score:** ${r.accessibility.score}/100 (${r.accessibility.counts?.error || 0} errors, ${r.accessibility.counts?.warning || 0} warnings)`);
+    if (r.css) lines.push(`- **CSS:** ${r.css.counts?.rules || 0} rules · ${r.css.counts?.mediaRules || 0} @media · ${(r.css.breakpoints || []).length} breakpoints · ${r.css.variableCount || 0} variables`);
+    if (r.siteCapture) lines.push(`- **Site capture:** ${(r.siteCapture.pages || []).filter(p => p.status === 'ok').length}/${(r.siteCapture.pages || []).length} pages merged · ${(r.siteCapture.palette || []).length} colors · ${(r.siteCapture.fonts || []).length} fonts`);
+    if (r.visualDiff) lines.push(`- **Visual diff:** ${r.visualDiff.pct}% of covered pixels changed (${r.visualDiff.changed} of ${r.visualDiff.covered})`);
+    if (r.liveEdits?.changes?.length) lines.push(`- **Live edits:** ${r.liveEdits.changes.length} temporary change(s)`);
+    lines.push('');
+    if (r.accessibility) {
+      const a = r.accessibility;
+      lines.push('## Accessibility');
+      lines.push(`Score: ${a.score}/100 — ${a.counts?.error || 0} errors · ${a.counts?.warning || 0} warnings · ${a.counts?.info || 0} info`);
+      if (a.contrast) lines.push(`Contrast: ${a.contrast.failed} below AA · ${a.contrast.passed} pass · ${a.contrast.review} need review`);
+      (a.findings || []).slice(0, 60).forEach(f => lines.push(`- **[${String(f.severity || '').toUpperCase()}] ${f.category}: ${f.message}**${f.selector ? ` — \`${f.selector}\`` : ''}${f.detail ? ` — ${f.detail}` : ''}`));
+      if ((a.findings || []).length > 60) lines.push(`- …${a.findings.length - 60} more findings`);
+      lines.push('');
+    }
+    if (r.css) {
+      lines.push('## CSS & Breakpoints');
+      const c = r.css.counts || {};
+      lines.push(`- Stylesheets: ${c.stylesheets || 0} · Rules: ${c.rules || 0} · @media: ${c.mediaRules || 0} · @font-face: ${c.fontFaces || 0} · Keyframes: ${c.keyframes || 0}`);
+      lines.push(`- Breakpoints: ${(r.css.breakpoints || []).map(b => `${b.px}px`).join(', ') || 'none'}`);
+      lines.push(`- CSS variables: ${r.css.variableCount || 0}`);
+      const baseVars = Object.entries(r.css.variables?.base || {}).slice(0, 30);
+      if (baseVars.length) {
+        lines.push('- Base variables: ' + baseVars.map(([k, v]) => `\`${k}: ${v}\``).join(', '));
+      }
+      lines.push('');
+    }
+    if (r.siteCapture) {
+      const s = r.siteCapture;
+      lines.push('## Site Capture');
+      lines.push(`Pages: ${(s.pages || []).map(p => `${p.status === 'ok' ? 'OK' : p.status.toUpperCase()} ${p.url}`).join('; ')}`);
+      lines.push(`Merged palette: ${(s.palette || []).slice(0, 12).map(c => `${c.name} ${c.hex}`).join(', ') || 'none'}`);
+      lines.push(`Fonts: ${(s.fonts || []).map(f => f.name).join(', ') || 'none'}`);
+      lines.push(`Breakpoints: ${(s.breakpoints || []).map(b => b + 'px').join(', ') || 'none'}`);
+      lines.push('');
+    }
+    if (r.visualDiff) {
+      const d = r.visualDiff;
+      lines.push('## Visual Diff');
+      lines.push(`- Reference: ${d.reference || 'reference'}`);
+      lines.push(`- Changed: ${d.pct}% of covered pixels (${d.changed} / ${d.covered})`);
+      if (d.bbox) lines.push(`- Change box: ${d.bbox.width}×${d.bbox.height} at (${d.bbox.x}, ${d.bbox.y})`);
+      lines.push('');
+    }
+    if (r.liveEdits?.changes?.length) {
+      lines.push('## Live Edit Changes');
+      r.liveEdits.changes.forEach(c => lines.push(`- \`${c.selector}\`: \`${c.property}\` from \`${c.before || 'unset'}\` to \`${c.after}\``));
+      lines.push('');
+    }
+    if (r.selection) {
+      lines.push('## Selected Element');
+      lines.push(`- Selector: \`${r.selection.selector}\` (${r.selection.tag})`);
+      lines.push(`- Box: ${r.selection.box.width}×${r.selection.box.height} at (${r.selection.box.x}, ${r.selection.box.y})`);
+      if (r.selection.text) lines.push(`- Text: ${r.selection.text}`);
+      lines.push('');
+    }
+    lines.push('> Automated local checks only — manual keyboard, screen-reader, and real-device testing are still recommended.');
+    return lines.join('\n') + '\n';
+  }
+
+  function qaReportHtml(r) {
+    const esc = U.escHtml;
+    const md = qaReportMarkdown(r);
+    const a = r.accessibility;
+    const chips = [
+      a ? `Accessibility ${a.score}/100` : null,
+      r.page?.overflow?.overflow ? `Overflow +${r.page.overflow.delta}px` : 'No overflow',
+      r.css ? `${r.css.counts?.rules || 0} CSS rules` : null,
+      r.visualDiff ? `Visual diff ${r.visualDiff.pct}%` : null,
+      r.liveEdits?.changes?.length ? `${r.liveEdits.changes.length} live edits` : null,
+      r.siteCapture ? `${(r.siteCapture.pages || []).filter(p => p.status === 'ok').length} pages merged` : null
+    ].filter(Boolean);
+    return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>PixelLens QA Report — ${esc(r.page?.title || '')}</title><style>body{font:14px/1.55 system-ui,sans-serif;margin:32px auto;max-width:960px;padding:0 18px;color:#111}h1{margin:0 0 6px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}.chip{padding:4px 9px;border-radius:999px;background:#eef2ff;border:1px solid #c7d2fe;font-size:12px}.meta{color:#555}.section{margin-top:22px}pre{white-space:pre-wrap;background:#f8fafc;border:1px solid #d5d9e2;border-radius:10px;padding:14px;font:12px/1.5 ui-monospace,monospace}table{border-collapse:collapse;width:100%;margin-top:8px}td,th{border:1px solid #d5d9e2;padding:6px;text-align:left}code{font-size:11px}</style></head><body><h1>PixelLens QA Report — ${esc(r.page?.title || '(untitled)')}</h1><p class="meta">${esc(r.page?.url || '')} · ${r.page?.viewport?.width || '?'}×${r.page?.viewport?.height || '?'} · generated ${esc(r.generatedAt)}</p><div class="chips">${chips.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div><div class="section"><pre>${esc(md)}</pre></div></body></html>`;
+  }
+
+  async function openQaReport() {
+    reportModal.style.display = 'flex';
+    syncToolbar();
+    reportModal.onclick = e => { if (e.target === reportModal) closeQaReport(); };
+    reportModal.innerHTML = `<div class="pl-modal-card pl-report-card" role="dialog" aria-modal="true" aria-label="QA Report">
+      <div class="pl-sp-sec-title"><span>QA Report</span><button type="button" class="pl-btn" id="pl-rep-close" aria-label="Close QA report">✕</button></div>
+      <div class="pl-contrast-note">Combines accessibility, CSS/breakpoints, overflow, visual diff, live edits, selected element, and site capture into one local report.</div>
+      <div class="pl-site-status" id="pl-rep-status" role="status" aria-live="polite">Building report…</div>
+      <div class="pl-rep-preview" id="pl-rep-preview"><pre class="pl-code"></pre></div>
+      <div class="pl-site-actions wrap">
+        <button type="button" class="pl-btn" id="pl-rep-refresh">Rescan</button>
+        <select id="pl-rep-fmt" class="pl-btn" style="background:#1e293b;color:#f8fafc"><option value="md">Markdown</option><option value="html">HTML</option><option value="json">JSON</option></select>
+        <button type="button" class="pl-btn" id="pl-rep-copy">Copy</button>
+        <button type="button" class="pl-btn pl-btn-primary" id="pl-rep-dl">Download</button>
+        <button type="button" class="pl-btn" id="pl-rep-agent">Send to Agent (MCP)</button>
+      </div>
+    </div>`;
+    const status = reportModal.querySelector('#pl-rep-status');
+    const preview = reportModal.querySelector('#pl-rep-preview');
+    const fmtSel = reportModal.querySelector('#pl-rep-fmt');
+    let report = null;
+    const renderText = () => {
+      if (!report) return '';
+      const fmt = fmtSel.value;
+      if (fmt === 'json') return JSON.stringify(report, null, 2) + '\n';
+      if (fmt === 'html') return qaReportHtml(report);
+      return qaReportMarkdown(report);
+    };
+    const renderPreview = () => {
+      const fmt = fmtSel.value;
+      const txt = renderText();
+      preview.innerHTML = `<pre class="pl-code">${U.escHtml(fmt === 'html' ? txt.slice(0, 22000) : txt.slice(0, 40000))}</pre>`;
+      status.textContent = report ? `Report ready — ${fmt === 'json' ? 'JSON' : fmt === 'html' ? 'HTML' : 'Markdown'} · ${(new TextEncoder().encode(txt).length / 1024).toFixed(1)} KB` : 'No report data.';
+    };
+    const rebuild = async () => {
+      status.textContent = 'Building report…';
+      try { report = await buildQaReport(); renderPreview(); }
+      catch (err) { report = null; status.textContent = `Could not build report: ${(err && err.message) || err}`; preview.innerHTML = ''; }
+    };
+    reportModal.querySelector('#pl-rep-close').onclick = closeQaReport;
+    reportModal.querySelector('#pl-rep-refresh').onclick = rebuild;
+    fmtSel.addEventListener('change', renderPreview);
+    reportModal.querySelector('#pl-rep-copy').onclick = async () => {
+      if (!report) return;
+      const ok = await U.copyText(renderText());
+      status.textContent = ok ? 'Report copied to clipboard.' : 'Copy failed.';
+      showToast(ok ? 'Copied QA report' : 'Copy failed');
+    };
+    reportModal.querySelector('#pl-rep-dl').onclick = async () => {
+      if (!report) return;
+      const fmt = fmtSel.value;
+      const ext = fmt === 'md' ? 'md' : fmt;
+      const mime = fmt === 'json' ? 'application/json' : fmt === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8';
+      const slug = (location.hostname || 'page').replace(/[^a-z0-9.-]/gi, '-');
+      const ok = await U.saveBlob(new Blob([renderText()], { type: mime }), `${slug}-qa-report.${ext}`);
+      status.textContent = ok ? `Saved ${slug}-qa-report.${ext}.` : 'Download failed.';
+    };
+    reportModal.querySelector('#pl-rep-agent').onclick = async () => {
+      status.textContent = 'Sending report context to local bridge…';
+      const res = await pushAgentContext('report');
+      status.textContent = res && res.ok ? 'Sent QA context to local bridge — your MCP agent can read it now.' : 'Local bridge offline — run: node bridge/server.js';
+    };
+    reportModal.querySelector('#pl-rep-close').focus();
+    await rebuild();
   }
 
   // ── Multi-page Site Capture ───────────────────────────────────
@@ -4437,7 +5491,9 @@
         <button type="button" class="pl-btn" id="pl-site-dl-agents">Download AGENTS.md</button>
         <button type="button" class="pl-btn" id="pl-site-dl-json">JSON report</button>
         <button type="button" class="pl-btn" id="pl-site-dl-csv">CSV report</button>
+        <button type="button" class="pl-btn" id="pl-site-dl-system">Figma System JSON</button>
         <button type="button" class="pl-btn" id="pl-site-dl-zip">All Design ZIP</button>
+        <button type="button" class="pl-btn" id="pl-site-send-agent">Send to Agent (MCP)</button>
         <button type="button" class="pl-btn" id="pl-site-again">Scan again</button>
       </div>
       <div class="pl-site-status" id="pl-site-status" role="status" aria-live="polite"></div>
@@ -4447,6 +5503,11 @@
     const getTokens = () => window.PLDesign.designTokens(unified, 28, 14, 18);
     siteModal.querySelector('#pl-site-close').onclick = closeSiteCapture;
     siteModal.querySelector('#pl-site-again').onclick = renderSiteCaptureForm;
+    siteModal.querySelector('#pl-site-send-agent').onclick = async () => {
+      status.textContent = 'Sending site capture context to local bridge…';
+      const res = await pushAgentContext('site');
+      status.textContent = res && res.ok ? 'Sent site capture context to local bridge — your MCP agent can read it now.' : 'Local bridge offline — run: node bridge/server.js';
+    };
     siteModal.querySelector('#pl-site-dl-md').onclick = async () => {
       try {
         const md = getMd();
@@ -4482,6 +5543,32 @@
       try {
         const okSave = await U.saveBlob(new Blob([siteReportCsv(result)], { type: 'text/csv;charset=utf-8' }), `${slug}-site-report.csv`);
         status.textContent = okSave ? `Saved ${slug}-site-report.csv.` : 'Download failed.';
+      } catch (err) { status.textContent = `Failed: ${err && err.message || err}`; }
+    };
+    siteModal.querySelector('#pl-site-dl-system').onclick = async () => {
+      try {
+        const system = {
+          format: 'pixellens-system',
+          version: 1,
+          name: unified.siteName,
+          host: unified.host,
+          url: unified.url,
+          generatedAt: new Date().toISOString(),
+          scheme: unified.scheme,
+          gridBase: unified.gridBase,
+          colors: (unified.palette || []).map(c => ({ name: c.name, hex: c.hex, roles: c.roles, count: c.count })),
+          fonts: unified.fonts || [],
+          typeScale: unified.typeScale || [],
+          spacing: unified.spacing || [],
+          radii: unified.radii || [],
+          shadows: unified.shadows || [],
+          breakpoints: unified.breakpoints || [],
+          components: unified.comps || [],
+          cssVars: unified.cssVars || { base: {}, light: {}, dark: {} },
+          pages: pages.map(p => ({ url: p.url, title: p.title, status: p.status }))
+        };
+        const okSave = await U.saveBlob(new Blob([JSON.stringify(system, null, 2)], { type: 'application/json' }), `${slug}-pixellens-system.json`);
+        status.textContent = okSave ? `Saved ${slug}-pixellens-system.json — import it in the Figma plugin for variables, styles and components.` : 'Download failed.';
       } catch (err) { status.textContent = `Failed: ${err && err.message || err}`; }
     };
     siteModal.querySelector('#pl-site-dl-zip').onclick = async e => {
@@ -4675,7 +5762,7 @@
           </div>
         </div>
       </div>`;
-      document.documentElement.appendChild(modal);
+      uiRoot.appendChild(modal);
       modal.style.display = 'flex';
 
       const canvas = modal.querySelector('#pl-annot-canvas');
@@ -4838,8 +5925,8 @@
         }));
         modal.querySelector('#pl-annot-count').textContent = String(state.layers.length);
         const sel = selectedLayer();
-        if (sel && sel.type === 'text' && document.activeElement !== textInput) textInput.value = sel.text || 'Label';
-        if (sel && !sel.locked && document.activeElement !== colorInput && sel.type !== 'blur' && sel.type !== 'pixelate') colorInput.value = sel.color || state.color;
+        if (sel && sel.type === 'text' && deepActive() !== textInput) textInput.value = sel.text || 'Label';
+        if (sel && !sel.locked && deepActive() !== colorInput && sel.type !== 'blur' && sel.type !== 'pixelate') colorInput.value = sel.color || state.color;
         syncButtons();
       }
       function updateToolButtons() {
@@ -5168,7 +6255,7 @@
       label.style.left = `${(x1+x2)/2}px`; label.style.top = `${(y1+y2)/2}px`;
       overlay.append(line, label);
     }
-    document.documentElement.appendChild(overlay);
+    uiRoot.appendChild(overlay);
     setTimeout(() => { overlay.remove(); if (frameMeasureOverlay === overlay) frameMeasureOverlay = null; }, 3500);
     showToast(segments.length ? 'Edge distances shown' : 'Elements overlap or share an edge');
   }
@@ -5189,7 +6276,7 @@
     const card = mk('div', 'pl-resp-capture-card');
     card.innerHTML = `<div class="pl-cap-head"><strong>${U.escHtml(title)}</strong><button data-cap-cancel>Cancel</button></div>
       <div class="pl-cap-status">Capturing full pages…</div>`;
-    document.documentElement.appendChild(card);
+    uiRoot.appendChild(card);
     respCaptureCardEl = card;
     card.querySelector('[data-cap-cancel]').onclick = () => {
       respCaptureToken++;
@@ -5536,11 +6623,9 @@
       const fitScale = Math.min(1, window.innerWidth / devW, window.innerHeight / devH);
       stageWrap.appendChild(fr);
       fr.style.cssText = `position:fixed;left:0;top:0;width:${devW}px;height:${devH}px;border:0;margin:0;border-radius:0;box-shadow:none;transform-origin:0 0;transform:scale(${fitScale});background:${stageBgCol};`;
-      document.documentElement.appendChild(stageWrap);
+      uiRoot.appendChild(stageWrap);
 
-      const hideStyle = doc.createElement('style');
-      hideStyle.textContent = 'html,body,*{scrollbar-width:none!important;scrollbar-color:transparent transparent!important}html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';
-      doc.head.appendChild(hideStyle);
+      const hideStyle = adoptDocStyle(doc, 'html,body,*{scrollbar-width:none!important;scrollbar-color:transparent transparent!important}html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}');
 
       // Neutralize sticky & track fixed elements inside the isolated iframe
       const saved = [];
@@ -5930,6 +7015,9 @@
     else if (act === 'responsive') { S.respOpen ? closeResponsive() : openResponsive(); }
     else if (act === 'outlines') { setOutlines(!S.outlineOn); showToast(S.outlineOn ? 'Outlines on (Shift+O)' : 'Outlines off'); }
     else if (act === 'annotate') { captureForAnnotate(); }
+    else if (act === 'diff') { diffModal.style.display === 'flex' ? closeVisualDiff() : openVisualDiff(); }
+    else if (act === 'edit') { S.editOpen ? closeLiveEdit() : openLiveEdit(); }
+    else if (act === 'report') { reportModal.style.display === 'flex' ? closeQaReport() : openQaReport(); }
     else if (act === 'help') { openHelpModal(); }
     else if (act === 'sidepanel') { S.panelOpen = !S.panelOpen; renderSidePanel(); }
     else if (act === 'pause') { S.paused = !S.paused; showToast(S.paused ? 'Paused (P)' : 'Resumed (P)'); }
@@ -5969,6 +7057,7 @@
       const raw = sidePanel.classList.contains('pl-dock-left') ? ev.clientX : (window.innerWidth - ev.clientX);
       S.panelWidth = U.clamp(raw, 300, Math.min(800, window.innerWidth * 0.6));
       document.documentElement.style.setProperty('--pl-sp-width', `${S.panelWidth}px`);
+      uiHost.style.setProperty('--pl-sp-width', `${S.panelWidth}px`);
     };
     const up = () => {
       window.removeEventListener('mousemove', move);
@@ -6069,6 +7158,7 @@
     } else {
       S.selectedEl = el;
       if (S.panelOpen && S.panelTab === 'element') renderSidePanel();
+      if (S.editOpen) refreshLiveEditSelection();
     }
   }
 
@@ -6108,11 +7198,12 @@
       window.addEventListener('mousemove', move);
       window.addEventListener('mouseup', up);
     });
-    document.documentElement.appendChild(card);
+    uiRoot.appendChild(card);
     pinnedCards.push(card);
   }
 
   function onKeyDown(e) {
+    const realTarget = (e.composedPath && e.composedPath()[0]) || e.target;
     if (annotateModal && annotateModal.style.display !== 'none') {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAnnotator(); }
       return;
@@ -6121,10 +7212,19 @@
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSiteCapture(); }
       return;
     }
-    if (!S.active || (U.isTypingTarget(e.target) && e.key !== 'Escape')) return;
-    if (U.isOwnUi(e.target) && (e.key === ' ' || e.key === 'Enter')) return;
+    if (diffModal.style.display === 'flex') {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeVisualDiff(); }
+      return;
+    }
+    if (reportModal.style.display === 'flex') {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQaReport(); }
+      return;
+    }
+    if (!S.active || (U.isTypingTarget(realTarget) && e.key !== 'Escape')) return;
+    if (U.isOwnUi(realTarget) && (e.key === ' ' || e.key === 'Enter')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (S.editOpen) { closeLiveEdit(); return; }
       if (helpModal.style.display === 'flex') { openHelpModal(false); return; }
       if (contrastBar.style.display === 'flex') { contrastBar.style.display = 'none'; S.contrastPick = null; return; }
       if (S.auditHlVal !== null) { clearAuditHighlights(); return; }
@@ -6211,8 +7311,8 @@
       else setDockVisible(figmaBar.style.display !== 'flex');
     }
     else if (e.code === 'Space' && S.mode === 'inspect') { e.preventDefault(); pinCurrent(); }
-    else if (e.code === 'ArrowUp' && S.mode !== 'idle' && !U.isOwnUi(e.target) && S.curEl?.parentElement) { e.preventDefault(); S.curEl = S.curEl.parentElement; renderBoxModel(S.curEl); }
-    else if (e.code === 'ArrowDown' && S.mode !== 'idle' && !U.isOwnUi(e.target) && S.curEl?.firstElementChild) { e.preventDefault(); S.curEl = S.curEl.firstElementChild; renderBoxModel(S.curEl); }
+    else if (e.code === 'ArrowUp' && S.mode !== 'idle' && !U.isOwnUi(realTarget) && S.curEl?.parentElement) { e.preventDefault(); S.curEl = S.curEl.parentElement; renderBoxModel(S.curEl); }
+    else if (e.code === 'ArrowDown' && S.mode !== 'idle' && !U.isOwnUi(realTarget) && S.curEl?.firstElementChild) { e.preventDefault(); S.curEl = S.curEl.firstElementChild; renderBoxModel(S.curEl); }
   }
 
   function onResize() {
@@ -6277,6 +7377,9 @@
     xpModal.style.display = 'none';
     closeAnnotator();
     closeSiteCapture();
+    closeVisualDiff();
+    closeLiveEdit();
+    closeQaReport();
     closeFigPopovers();
     paHover.style.display = 'none';
     paSpot.style.display = 'none';
@@ -6305,6 +7408,28 @@
     discover: discoverSiteLinks,
     state: () => S.siteCapture
   };
+  window.__plVisualDiffTest = {
+    open: openVisualDiff,
+    close: closeVisualDiff,
+    load: loadDiffReference,
+    capture: captureVisualDiff,
+    state: () => diffState
+  };
+  window.__plLiveEditTest = {
+    open: openLiveEdit,
+    close: closeLiveEdit,
+    state: () => liveEditState,
+    flags: () => ({ active: S.active, paused: S.paused, mode: S.mode, respOpen: S.respOpen, editOpen: S.editOpen, panelOpen: S.panelOpen })
+  };
+  window.__plQaReportTest = {
+    open: openQaReport,
+    close: closeQaReport,
+    build: buildQaReport
+  };
+  window.__plAgentTest = {
+    build: buildAgentContext,
+    push: pushAgentContext
+  };
 
   const onMsg = (msg, sender, reply) => {
     if (!msg) return false;
@@ -6325,6 +7450,8 @@
     figmaSizes?.disconnect();
     try { chrome.runtime.onMessage.removeListener(onMsg); } catch (_) {}
     [bmOverlay, distOverlay, rulers, lgOverlay, auditHlLayer, guideLayer, dragRuler, scanLine, panel, colorMenu, lgPop, vpPop, measureStrip, hintPill, figmaBar, figSizePop, figMorePop, figmaTray, schemaPrompt, sidePanel, imgPalModal, dsModal, assetModal, fontModal, xpModal, contrastBar, helpModal, fontTrackBar, paHover, paSpot, respStage, restoreBtn, toastEl].forEach(n => n.remove());
+    try { uiHost.remove(); } catch (_) {}
+    window.__plShadowRoot = null;
     document.removeEventListener(DISPOSE_EVENT, dispose);
     clearInterval(orphanTimer);
   }

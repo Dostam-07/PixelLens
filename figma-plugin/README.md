@@ -10,7 +10,8 @@ Companion Figma Plugin built strictly on the official Figma Plugin API. Converts
 3. Select `figma-plugin/manifest.json`.
 
 ## Tabs & Workflows
-- **Import:** Paste `.pixellens.json` or `<svg>`, or drag & drop `.zip`, `.pixellens.json`, `.svg`, `.png`, or `.jpg` files. Supports offline ZIP extraction, lossless auto-tiling for images > `4000px`, and **Pull** from the optional local bridge.
+- **Import:** Paste `.pixellens.json`, `.pixellens-system.json` or `<svg>`, or drag & drop `.zip`, `.pixellens.json`, `.pixellens-system.json`, `.svg`, `.png`, or `.jpg` files. Supports offline ZIP extraction, lossless auto-tiling for images > `4000px`, and **Pull** from the optional local bridge.
+- **Design System import:** A `*.pixellens-system.json` from PixelLens Site Capture creates a new **Design System** page with Variables (colors, spacing, radii), Paint Styles, Text Styles, color swatches, typography samples, and component variants.
 - **Image → AL:** Convert screenshots or UI images into editable Auto Layout frames offline via recursive XY-cut (or optionally with your own Ollama / Gemini / OpenAI API key).
 - **URL / Local:** Capture `http://localhost:PORT` or public URLs directly into Figma (default `1920×1080`) using the optional local bridge (`node bridge/server.js`).
 

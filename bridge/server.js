@@ -15,10 +15,15 @@ const { spawn } = require('child_process');
 const PORT = Number(process.env.PIXELLENS_PORT) || 4789;
 const HOST = '127.0.0.1';
 const EXT_DIR = path.resolve(__dirname, '..', 'extension');
+const DASHBOARD_PATH = path.join(__dirname, 'dashboard.html');
 const MAX_BODY = 50 * 1024 * 1024; // 50 MB
+let dashboardHtmlCache = null;
 
 let queuedPayload = null;
 let queuedAt = 0;
+let agentContext = null;
+let agentContextAt = 0;
+const AGENT_CONTEXT_TTL = 15 * 60 * 1000;
 
 function findBrowserBinary() {
   const candidates = process.platform === 'win32'
@@ -197,6 +202,11 @@ async function captureUrlViaCdp(targetUrl, width, height, waitMs) {
   }
 }
 
+function resetAgentContextForTests() {
+  agentContext = null;
+  agentContextAt = 0;
+}
+
 function createBridgeServer() {
   return http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
@@ -211,9 +221,64 @@ function createBridgeServer() {
 
     const url = new URL(req.url, `http://${HOST}:${PORT}`);
 
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      try {
+        if (!dashboardHtmlCache) dashboardHtmlCache = fs.readFileSync(DASHBOARD_PATH, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        });
+        res.end(dashboardHtmlCache);
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: `Dashboard unavailable: ${err.message}` });
+      }
+      return;
+    }
+
     if (req.method === 'GET' && url.pathname === '/health') {
       const bin = findBrowserBinary();
-      sendJson(res, 200, { ok: true, headlessAvailable: Boolean(bin), hasQueued: Boolean(queuedPayload && Date.now() - queuedAt < 300000) });
+      sendJson(res, 200, {
+        ok: true,
+        headlessAvailable: Boolean(bin),
+        hasQueued: Boolean(queuedPayload && Date.now() - queuedAt < 300000),
+        hasAgentContext: Boolean(agentContext && Date.now() - agentContextAt < AGENT_CONTEXT_TTL)
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/agent/context') {
+      try {
+        const raw = await readBody(req);
+        const data = JSON.parse(raw);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          sendJson(res, 400, { ok: false, error: 'Expected a JSON object with page context' });
+          return;
+        }
+        agentContext = data;
+        agentContextAt = Date.now();
+        sendJson(res, 200, { ok: true, receivedAt: new Date(agentContextAt).toISOString(), kind: data.kind || null });
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err.message });
+      }
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/agent/context') {
+      if (!agentContext || Date.now() - agentContextAt > AGENT_CONTEXT_TTL) {
+        if (agentContext && Date.now() - agentContextAt > AGENT_CONTEXT_TTL) {
+          agentContext = null;
+          agentContextAt = 0;
+        }
+        sendJson(res, 200, { ok: true, data: null, stale: true });
+        return;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        data: agentContext,
+        ageMs: Date.now() - agentContextAt,
+        receivedAt: new Date(agentContextAt).toISOString()
+      });
       return;
     }
 
@@ -291,8 +356,9 @@ if (require.main === module) {
   srv.listen(PORT, HOST, () => {
     const bin = findBrowserBinary();
     console.log(`PixelLens Bridge listening on http://${HOST}:${PORT}`);
+    console.log(`Dashboard: http://${HOST}:${PORT}/`);
     console.log(`Headless browser: ${bin || 'not found (extension Push still works!)'}`);
   });
 }
 
-module.exports = { createBridgeServer, findBrowserBinary };
+module.exports = { createBridgeServer, findBrowserBinary, resetAgentContextForTests };

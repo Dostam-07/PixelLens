@@ -229,11 +229,9 @@ async function runPixelLens(tab, mode) {
     await chrome.tabs.sendMessage(tab.id, msg);
   } catch (_) {
     try {
-      await chrome.scripting.removeCSS({ target: { tabId: tab.id }, files: ['content.css'] }).catch(() => {});
-      await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: ['content.css'] });
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        files: ['utils.js', 'content.js']
+        files: ['content-css.js', 'utils.js', 'content.js']
       });
       await chrome.tabs.sendMessage(tab.id, { type: 'PL_ACTIVATE', mode }).catch(() => {});
     } catch (err) {
@@ -353,6 +351,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       signal: AbortSignal.timeout(8000)
     })
       .then(async r => sendResponse({ ok: r.ok, status: r.status }))
+      .catch(err => sendResponse({ ok: false, error: err && err.message || 'Bridge offline' }));
+    return true;
+  }
+
+  if (msg.type === 'PL_AGENT_PUSH') {
+    const port = Number(msg.port) || 4789;
+    fetch(`http://127.0.0.1:${port}/agent/context`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(msg.payload),
+      signal: AbortSignal.timeout(10000)
+    })
+      .then(async r => sendResponse({ ok: r.ok, status: r.status, body: await r.text().catch(() => '') }))
       .catch(err => sendResponse({ ok: false, error: err && err.message || 'Bridge offline' }));
     return true;
   }

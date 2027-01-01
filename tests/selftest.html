@@ -84,6 +84,7 @@ window.chrome = {
   storage: { local: { get: (k, cb) => { const r = {}; if (cb) cb(r); return Promise.resolve(r); }, set: (o, cb) => { if (cb) cb(); return Promise.resolve(); }, remove: (k, cb) => { if (cb) cb(); return Promise.resolve(); } } }
 };
 </script>
+<script src="/extension/content-css.js"></script>
 <script src="/extension/utils.js"></script>
 <script src="/extension/figma-engine.js"></script>
 <script src="/extension/kiwi-writer.js"></script>
@@ -91,6 +92,11 @@ window.chrome = {
 <script src="/extension/design-md-engine.js"></script>
 <script src="/extension/content.js"></script>
 <script>
+const __plRoot = window.__plShadowRoot || document;
+const __plActive = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
+const __plGet = id => (window.__plShadowRoot && __plRoot.querySelector('#' + (window.CSS && CSS.escape ? CSS.escape(id) : id))) || document.getElementById(id);
+const __plQS = sel => { if (window.__plShadowRoot) { try { const r = __plRoot.querySelector(sel); if (r) return r; } catch (_) {} } return document.querySelector(sel); };
+const __plQSA = sel => { let list = []; try { list = [...document.querySelectorAll(sel)]; } catch (_) {} if (window.__plShadowRoot) { try { list = list.concat([...__plRoot.querySelectorAll(sel)]); } catch (_) {} } return list; };
 (async () => {
   const results = [];
   const check = (name, fn) => {
@@ -104,7 +110,7 @@ window.chrome = {
   };
   const assert = (cond, detail) => ({ ok: !!cond, detail });
 
-  const fixture = document.getElementById('fixture');
+  const fixture = __plGet('fixture');
   let svg = null, layout = null, emptySvg = null;
 
   // 1. HTML-only clipboard (the blank-paste regression)
@@ -149,7 +155,7 @@ window.chrome = {
 
   // 5. Blank-capture guard threshold: empty element must produce <2 nodes
   try {
-    emptySvg = await window.PLFigma.captureSvg(document.getElementById('empty-fixture'));
+    emptySvg = await window.PLFigma.captureSvg(__plGet('empty-fixture'));
     check('blank_capture_detected', () => assert(emptySvg.nodes < 2, `emptyNodes=${emptySvg.nodes}`));
   } catch (e) { check('blank_capture_detected', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
@@ -187,8 +193,8 @@ window.chrome = {
 
   // 8. RTL + mixed-script capture and metric-based baseline
   try {
-    const rtl = await window.PLFigma.captureLayoutJson(document.getElementById('rtl-fixture'));
-    const off = window.PLFigma._textBaselineOffset(getComputedStyle(document.querySelector('#fixture h1')), 42, 700, 'Inter');
+    const rtl = await window.PLFigma.captureLayoutJson(__plGet('rtl-fixture'));
+    const off = window.PLFigma._textBaselineOffset(getComputedStyle(__plQS('#fixture h1')), 42, 700, 'Inter');
     check('rtl_mixed_script', () => assert(rtl.nodes >= 2 && /"rtl":true/.test(rtl.json) && /"dir":"rtl"/.test(rtl.json) && /"dir":"ltr"/.test(rtl.json) && Number.isFinite(off) && off > 20 && off < 60,
       `nodes=${rtl.nodes}, rtlRuns=${/"dir":"rtl"/.test(rtl.json)}, ltrRuns=${/"dir":"ltr"/.test(rtl.json)}, baseline=${off && off.toFixed(1)}`));
   } catch (e) { check('rtl_mixed_script', () => ({ ok: false, detail: String(e && e.message || e) })); }
@@ -215,23 +221,23 @@ window.chrome = {
     return false;
   };
   window.__plToggle();
-  const escape = () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  const captureCount = document.getElementById('pl-fig-mini');
-  const copyPage = document.getElementById('pl-fig-kiwi');
-  const tools = document.getElementById('pl-fig-tools');
+  const escape = () => __plActive().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  const captureCount = __plGet('pl-fig-mini');
+  const copyPage = __plGet('pl-fig-kiwi');
+  const tools = __plGet('pl-fig-tools');
   check('capture_dock_modes', () => {
-    const dock = document.getElementById('pl-figma-bar');
-    const btn = document.getElementById('pl-fig-select');
+    const dock = __plGet('pl-figma-bar');
+    const btn = __plGet('pl-fig-select');
     const normalClick = fixture.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     const collapsed = tools.getAttribute('aria-expanded') === 'false';
     __pixelLensMessage({ type: 'PL_ACTIVATE', mode: 'figma-element' }, null, () => {});
     const armed = btn.getAttribute('aria-pressed') === 'true';
     escape();
-    const cancelled = btn.getAttribute('aria-pressed') === 'false' && document.activeElement === btn;
-    document.getElementById('pl-fig-size-btn').click();
-    document.querySelector('[data-fsize="live"]').click();
+    const cancelled = btn.getAttribute('aria-pressed') === 'false' && __plActive() === btn;
+    __plGet('pl-fig-size-btn').click();
+    __plQS('[data-fsize="live"]').click();
     return assert(normalClick && collapsed && armed && cancelled && dock.style.display === 'flex' &&
-      document.getElementById('pl-fig-size-lbl').textContent === 'Current', 'page stays interactive until selection; Escape and viewport choice work');
+      __plGet('pl-fig-size-lbl').textContent === 'Current', 'page stays interactive until selection; Escape and viewport choice work');
   });
 
   // 11. Quick Copy uses SVG even when a native schema was previously saved.
@@ -242,8 +248,8 @@ window.chrome = {
       __pixelLensMessage({ type: 'PL_ACTIVATE', mode: 'figma-page' }, null, () => {});
       const shown = await waitFor(() => captureCount.textContent === '1 capture' && !copyPage.hasAttribute('aria-disabled'), 12000);
       const copied = shown ? await navigator.clipboard.readText() : '';
-      const promptShown = document.getElementById('pl-schema-prompt').style.display === 'flex';
-      const status = document.getElementById('pl-fig-status');
+      const promptShown = __plGet('pl-schema-prompt').style.display === 'flex';
+      const status = __plGet('pl-fig-status');
       check('tray_capture_flow', () => assert(shown && !promptShown && /^<svg/.test(copied) && /paste with/i.test(status.textContent),
         `count=${captureCount.textContent}, SVG=${copied.length}, status=${status.textContent}`));
     } finally { chrome.storage.local.get = get; }
@@ -251,14 +257,14 @@ window.chrome = {
 
   // 12. Copy all appears at 2 captures and writes a non-empty combined payload
   try {
-    document.getElementById('pl-fig-select').click();
+    __plGet('pl-fig-select').click();
     const header = fixture.querySelector('h1');
     header.scrollIntoView({ block: 'center' });
     const rect = header.getBoundingClientRect();
     header.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: rect.left + 3, clientY: rect.top + 3 }));
     const two = await waitFor(() => captureCount.textContent === '2 captures' && !copyPage.hasAttribute('aria-disabled'), 12000);
     if (two) captureCount.click();
-    const btn = document.getElementById('pl-fig-copyall');
+    const btn = __plGet('pl-fig-copyall');
     if (two && btn) btn.click();
     let txt = '';
     if (two && btn) {
@@ -269,7 +275,7 @@ window.chrome = {
       }
     }
     check('copy_all', () => assert(two && !!btn && txt.includes('<g transform="translate(0,0)">') && /<g transform="translate\([1-9]\d*,0\)">/.test(txt),
-      `captures=${document.querySelectorAll('#pl-fig-tray [data-cap]').length}, copyAllBytes=${txt.length}`));
+      `captures=${__plQSA('#pl-fig-tray [data-cap]').length}, copyAllBytes=${txt.length}`));
     if (two) captureCount.click();
   } catch (e) { check('copy_all', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
@@ -279,8 +285,8 @@ window.chrome = {
     let saved;
     PLUtils.saveBlob = async (blob, name) => { saved = { blob, name }; return true; };
     try {
-      document.getElementById('pl-fig-more-btn').click();
-      document.querySelector('#pl-fig-save-svg').click();
+      __plGet('pl-fig-more-btn').click();
+      __plQS('#pl-fig-save-svg').click();
       await waitFor(() => !!saved, 12000);
       const text = saved ? await saved.blob.text() : '';
       check('save_svg_fallback', () => assert(saved?.name.endsWith('.svg') && /^<svg/.test(text) && /<text/.test(text),
@@ -291,107 +297,107 @@ window.chrome = {
   // 13. Phase 2 UI: inspector card rows, Element tab sections, animation tools, preview presets
   try {
     tools.click();
-    document.querySelector('#pl-toolbar [data-act="inspect"]').click();
+    __plQS('#pl-toolbar [data-act="inspect"]').click();
     window.scrollTo(0, 0);
-    const accent = document.querySelector('#fixture .accent');
+    const accent = __plQS('#fixture .accent');
     const ar = accent.getBoundingClientRect();
     document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: ar.left + 10, clientY: ar.top + 10 }));
     document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, code: 'Space', key: ' ' }));
-    await waitFor(() => !!document.querySelector('.pl-pinned-card'), 3000);
-    const card = document.querySelector('.pl-pinned-card');
+    await waitFor(() => !!__plQS('.pl-pinned-card'), 3000);
+    const card = __plQS('.pl-pinned-card');
     const cardText = card ? card.textContent : '';
-    check('inspector_card_rows', () => assert(card && /Box Model/.test(cardText) && /Margin/.test(cardText) && /CSS vars/.test(cardText) && /Copy for Figma/.test(cardText) && /Space to pin/.test(document.getElementById('pl-panel').textContent || ''),
+    check('inspector_card_rows', () => assert(card && /Box Model/.test(cardText) && /Margin/.test(cardText) && /CSS vars/.test(cardText) && /Copy for Figma/.test(cardText) && /Space to pin/.test(__plGet('pl-panel').textContent || ''),
       `card=${!!card}, rows=${/Box Model/.test(cardText) && /Margin/.test(cardText) && /CSS vars/.test(cardText)}, text=${cardText.slice(0, 220)}`));
 
     accent.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: ar.left + 10, clientY: ar.top + 10 }));
-    document.querySelector('#pl-toolbar [data-act="sidepanel"]').click();
-    const animSec = await waitFor(() => document.getElementById('pl-el-anim-sec'), 5000);
-    const bodyText = document.getElementById('pl-sp-body').textContent;
-    const colors = document.querySelectorAll('#pl-sp-body [data-el-color]').length;
-    const opts = document.querySelectorAll('#pl-el-cfmt option').length;
-    const floatCard = document.querySelector('[data-el-anim]');
+    __plQS('#pl-toolbar [data-act="sidepanel"]').click();
+    const animSec = await waitFor(() => __plGet('pl-el-anim-sec'), 5000);
+    const bodyText = __plGet('pl-sp-body').textContent;
+    const colors = __plQSA('#pl-sp-body [data-el-color]').length;
+    const opts = __plQSA('#pl-el-cfmt option').length;
+    const floatCard = __plQS('[data-el-anim]');
     check('element_tab_sections', () => assert(animSec && /Box Model/.test(bodyText) && /Transitions/.test(bodyText) && /State styles/.test(bodyText) && colors >= 2 && opts === 6 && !!floatCard && /float/.test(floatCard.textContent),
       `sections=${/Box Model/.test(bodyText) && /Transitions/.test(bodyText)}, colors=${colors}, formats=${opts}, animCard=${!!floatCard}, text=${bodyText.slice(0, 220)}`));
 
-    document.querySelector('#pl-el-anim-copy-all').click();
+    __plQS('#pl-el-anim-copy-all').click();
     const brief = await navigator.clipboard.readText();
     check('animation_brief', () => assert(/Animations on/.test(brief) && /float/.test(brief) && /Keyframes/.test(brief), `bytes=${brief.length}, text=${brief.slice(0, 220)}`));
-    document.querySelector('#pl-el-anim-replay').click();
-    document.querySelector('#pl-el-anim-rescan').click();
-    await waitFor(() => !!document.getElementById('pl-el-anim-sec'), 3000);
-    check('animation_tools', () => assert(!!document.getElementById('pl-el-anim-replay') && !!document.getElementById('pl-el-anim-rescan'), 'replay/rescan rendered'));
+    __plQS('#pl-el-anim-replay').click();
+    __plQS('#pl-el-anim-rescan').click();
+    await waitFor(() => !!__plGet('pl-el-anim-sec'), 3000);
+    check('animation_tools', () => assert(!!__plGet('pl-el-anim-replay') && !!__plGet('pl-el-anim-rescan'), 'replay/rescan rendered'));
 
-    document.querySelector('#pl-xp-full').click();
-    await waitFor(() => !!document.getElementById('pl-xpm-frame'), 3000);
-    const vps = document.querySelectorAll('[data-xpm-vp]').length;
-    document.querySelector('[data-xpm-vp="phone"]').click();
-    await waitFor(() => { const f = document.getElementById('pl-xpm-frame'); return f && /390px/.test(f.style.width); }, 3000);
-    const frame = document.getElementById('pl-xpm-frame');
+    __plQS('#pl-xp-full').click();
+    await waitFor(() => !!__plGet('pl-xpm-frame'), 3000);
+    const vps = __plQSA('[data-xpm-vp]').length;
+    __plQS('[data-xpm-vp="phone"]').click();
+    await waitFor(() => { const f = __plGet('pl-xpm-frame'); return f && /390px/.test(f.style.width); }, 3000);
+    const frame = __plGet('pl-xpm-frame');
     check('preview_device_presets', () => assert(vps === 3 && frame && /390px/.test(frame.style.width), `presets=${vps}, width=${frame && frame.style.width}`));
-    document.querySelector('#pl-xpm-close').click();
+    __plQS('#pl-xpm-close').click();
   } catch (e) { check('element_tab_sections', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
   // 14. Phase 3 UI: responsive controls, per-device tools, single capture card, frame inspect
   try {
     window.__plResponsiveTest.open('/tests/responsive-fixture.html');
-    await waitFor(() => document.querySelectorAll('#pl-resp-body iframe').length >= 3, 6000);
-    const heads = document.querySelectorAll('.pl-resp-dev-head');
-    const controls = !!document.getElementById('pl-resp-reload') && !!document.getElementById('pl-resp-fit') &&
+    await waitFor(() => __plQSA('#pl-resp-body iframe').length >= 3, 6000);
+    const heads = __plQSA('.pl-resp-dev-head');
+    const controls = !!__plGet('pl-resp-reload') && !!__plGet('pl-resp-fit') &&
       [...heads].every(h => h.querySelector('[data-shot]') && h.querySelector('[data-rot]') && h.querySelector('.pl-resp-icon'));
-    const thirdWidth = document.querySelectorAll('#pl-resp-body iframe')[2].style.width;
+    const thirdWidth = __plQSA('#pl-resp-body iframe')[2].style.width;
     check('responsive_controls', () => assert(controls && /1920px/.test(thirdWidth), `heads=${heads.length}, desktop=${thirdWidth}`));
 
-    document.getElementById('pl-resp-fit').click();
-    await waitFor(() => !!document.getElementById('pl-resp-fit'), 3000);
-    document.querySelector('[data-rot="0"]').click();
-    await waitFor(() => /844px/.test(document.querySelector('#pl-resp-body iframe').style.width), 3000);
-    check('responsive_fit_rotate', () => assert(/844px/.test(document.querySelector('#pl-resp-body iframe').style.width),
-      `firstWidth=${document.querySelector('#pl-resp-body iframe').style.width}`));
+    __plGet('pl-resp-fit').click();
+    await waitFor(() => !!__plGet('pl-resp-fit'), 3000);
+    __plQS('[data-rot="0"]').click();
+    await waitFor(() => /844px/.test(__plQS('#pl-resp-body iframe').style.width), 3000);
+    check('responsive_fit_rotate', () => assert(/844px/.test(__plQS('#pl-resp-body iframe').style.width),
+      `firstWidth=${__plQS('#pl-resp-body iframe').style.width}`));
 
-    const address = document.getElementById('pl-resp-url');
+    const address = __plGet('pl-resp-url');
     const enteredUrl = new URL('/tests/responsive-fixture.html?p1=address', location.href).href;
     address.value = enteredUrl;
     address.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
-    document.getElementById('pl-resp-zm-in').click();
+    __plGet('pl-resp-zm-in').click();
     check('responsive_address_survives_render', () => assert(
-      document.getElementById('pl-resp-url').value === enteredUrl &&
-      [...document.querySelectorAll('#pl-resp-body iframe')].every(f => f.src === enteredUrl), enteredUrl));
-    const resize = document.querySelector('#pl-resp-body [data-resize="x"]');
+      __plGet('pl-resp-url').value === enteredUrl &&
+      [...__plQSA('#pl-resp-body iframe')].every(f => f.src === enteredUrl), enteredUrl));
+    const resize = __plQS('#pl-resp-body [data-resize="x"]');
     const widthBefore = parseFloat(resize.parentElement.querySelector('iframe').style.width);
     resize.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
     check('responsive_resize_handle', () => assert(parseFloat(resize.parentElement.querySelector('iframe').style.width) === widthBefore + 10, `before=${widthBefore}`));
 
     document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, code: 'Digit1', key: '1' }));
-    const fr = document.querySelector('#pl-resp-body iframe');
+    const fr = __plQS('#pl-resp-body iframe');
     await waitFor(() => fr.contentDocument && fr.contentDocument.querySelector('.card'), 5000);
     fr.contentDocument.querySelector('.card').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await waitFor(() => document.getElementById('pl-panel').style.display === 'block', 3000);
-    check('frame_inspect', () => assert(/Box Model/.test(document.getElementById('pl-panel').textContent || ''),
-      `panel=${document.getElementById('pl-panel').style.display}`));
+    await waitFor(() => __plGet('pl-panel').style.display === 'block', 3000);
+    check('frame_inspect', () => assert(/Box Model/.test(__plGet('pl-panel').textContent || ''),
+      `panel=${__plGet('pl-panel').style.display}`));
 
-    document.querySelector('#pl-toolbar [data-act="measure"]').click();
+    __plQS('#pl-toolbar [data-act="measure"]').click();
     const cards = [...fr.contentDocument.querySelectorAll('.card')];
     const clickCard = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     const a = cards[0].getBoundingClientRect(), b = cards[1].getBoundingClientRect(), c = cards[2].getBoundingClientRect();
     clickCard(cards[0]); clickCard(cards[1]);
-    let labels = [...document.querySelectorAll('.pl-frame-measure-overlay .pl-dist-label')].map(n => n.textContent);
+    let labels = [...__plQSA('.pl-frame-measure-overlay .pl-dist-label')].map(n => n.textContent);
     check('frame_horizontal_edge_gap', () => assert(labels.includes(`${Math.round(b.left - a.right)}px`), JSON.stringify(labels)));
     clickCard(cards[0]); clickCard(cards[2]);
-    labels = [...document.querySelectorAll('.pl-frame-measure-overlay .pl-dist-label')].map(n => n.textContent);
+    labels = [...__plQSA('.pl-frame-measure-overlay .pl-dist-label')].map(n => n.textContent);
     check('frame_vertical_edge_gap', () => assert(labels.includes(`${Math.round(c.top - a.bottom)}px`), JSON.stringify(labels)));
-    document.querySelector('#pl-toolbar [data-act="inspect"]').click();
+    __plQS('#pl-toolbar [data-act="inspect"]').click();
 
-    document.querySelector('[data-shot="0"]').click();
+    __plQS('[data-shot="0"]').click();
     const cardShown = await waitFor(() => {
-      const c = document.getElementById('pl-resp-capture-card');
+      const c = __plGet('pl-resp-capture-card');
       return !!c && !!c.querySelector('[data-cap-download]');
     }, 20000);
-    const card = document.getElementById('pl-resp-capture-card');
+    const card = __plGet('pl-resp-capture-card');
     const hasActions = card && card.querySelector('[data-cap-download]') && card.querySelector('[data-cap-figma]');
     if (hasActions) card.querySelector('[data-cap-figma]').click();
     const svgText = hasActions ? await navigator.clipboard.readText() : '';
     check('single_screen_capture_card', () => assert(cardShown && hasActions && /<svg/.test(svgText),
-      `card=${cardShown}, actions=${!!hasActions}, svgBytes=${svgText.length}, toast=${(document.getElementById('pl-toast').textContent || '').slice(0,160)}, cap=${JSON.stringify(window.__plCaptureState || null)}`));
+      `card=${cardShown}, actions=${!!hasActions}, svgBytes=${svgText.length}, toast=${(__plGet('pl-toast').textContent || '').slice(0,160)}, cap=${JSON.stringify(window.__plCaptureState || null)}`));
     window.__plResponsiveTest.close();
   } catch (e) { check('responsive_controls', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
@@ -409,7 +415,7 @@ window.chrome = {
     try {
       document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 50, clientY: 120 }));
       document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, code: 'Space', key: ' ' }));
-      const cards = [...document.querySelectorAll('.pl-pinned-card')];
+      const cards = [...__plQSA('.pl-pinned-card')];
       document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 270, clientY: 120 }));
       cards.at(-1)?.querySelector('[data-card-figma]')?.click();
       await waitFor(() => !!captured, 6000);
@@ -420,24 +426,24 @@ window.chrome = {
   }
 
   {
-    const assets = PLUtils.collectPageAssets(document.getElementById('asset-fixture'));
+    const assets = PLUtils.collectPageAssets(__plGet('asset-fixture'));
     check('css_background_assets', () => assert(assets.some(a => a.type === 'BACKGROUND' && a.url.startsWith('data:image/svg+xml')), `assets=${assets.length}`));
     const family = PLUtils.estimateFontFamily({ fontFamily: 'PixelLensMissingFont, monospace', fontWeight: '400', fontStyle: 'normal' }, 'Test text');
     check('font_fallback_estimate', () => assert(family === 'monospace', family));
-    document.querySelector('#pl-toolbar [data-act="grid-opts"]').click();
-    document.getElementById('pl-lg-add').click();
-    check('stacked_grids', () => assert(document.getElementById('pl-lg-layer').options.length === 2 && document.getElementById('pl-lg-overlay').children.length === 2, 'two grid layers'));
-    document.getElementById('pl-lg-remove').click();
-    document.getElementById('pl-lg-close').click();
-    document.querySelector('#pl-toolbar [data-act="grid"]').click();
+    __plQS('#pl-toolbar [data-act="grid-opts"]').click();
+    __plGet('pl-lg-add').click();
+    check('stacked_grids', () => assert(__plGet('pl-lg-layer').options.length === 2 && __plGet('pl-lg-overlay').children.length === 2, 'two grid layers'));
+    __plGet('pl-lg-remove').click();
+    __plGet('pl-lg-close').click();
+    __plQS('#pl-toolbar [data-act="grid"]').click();
   }
 
   // 15. Phase 4 UI: separate social preview cards
   try {
-    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
-    await waitFor(() => document.querySelectorAll('.pl-social-card').length === 3, 5000);
-    const names = [...document.querySelectorAll('.pl-social-head')].map(n => n.textContent.trim());
-    check('social_preview_cards', () => assert(names.join(',') === 'Facebook,LinkedIn,X' && document.querySelectorAll('[data-social-img]').length === 3,
+    __plQS('#pl-sidepanel [data-tab="page"]').click();
+    await waitFor(() => __plQSA('.pl-social-card').length === 3, 5000);
+    const names = [...__plQSA('.pl-social-head')].map(n => n.textContent.trim());
+    check('social_preview_cards', () => assert(names.join(',') === 'Facebook,LinkedIn,X' && __plQSA('[data-social-img]').length === 3,
       `cards=${names.join(',')}`));
   } catch (e) { check('social_preview_cards', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
@@ -451,7 +457,7 @@ window.chrome = {
   }
 
   {
-    const dock = document.getElementById('pl-toolbar');
+    const dock = __plGet('pl-toolbar');
     const pause = dock.querySelector('[data-act="pause"]');
     pause.click();
     const paused = pause.getAttribute('aria-pressed') === 'true';
@@ -463,7 +469,7 @@ window.chrome = {
     const inspect = dock.querySelector('[data-act="inspect"]');
     const measure = dock.querySelector('[data-act="measure"]');
     inspect.focus(); inspect.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-    check('dock_keyboard_navigation', () => assert(document.activeElement === measure && inspect.hasAttribute('aria-pressed') && !!inspect.getAttribute('aria-label'), 'focus moves to Measure'));
+    check('dock_keyboard_navigation', () => assert(__plActive() === measure && inspect.hasAttribute('aria-pressed') && !!inspect.getAttribute('aria-label'), 'focus moves to Measure'));
   }
 
   try {
@@ -473,28 +479,28 @@ window.chrome = {
       <p id="contrast-complex" style="color:#fff;background:linear-gradient(black,white)">Gradient sample</p>
       <p style="opacity:0">Hidden contrast sample</p>`;
     document.body.append(samples);
-    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
-    document.querySelector('#pl-sidepanel [data-pv="contrast"]').click();
-    const rows = [...document.querySelectorAll('.pl-contrast-row')];
+    __plQS('#pl-sidepanel [data-tab="page"]').click();
+    __plQS('#pl-sidepanel [data-pv="contrast"]').click();
+    const rows = [...__plQSA('.pl-contrast-row')];
     const indexOf = text => rows.findIndex(row => row.textContent.includes(text));
     const low = indexOf('Low contrast sample'), high = indexOf('High contrast sample'), complex = indexOf('Gradient sample');
     rows[low]?.click();
-    const spot = document.getElementById('pl-pa-spot');
+    const spot = __plGet('pl-pa-spot');
     check('page_contrast_scan', () => assert(low >= 0 && low < complex && complex < high && /1\.00:1.*Fail/s.test(rows[low].textContent) &&
       /Needs review/.test(rows[complex].textContent) && /21\.00:1.*AAA/s.test(rows[high].textContent) && indexOf('Hidden contrast sample') === -1 &&
       spot.style.display === 'block' && Math.abs(spot.getBoundingClientRect().top - samples.firstElementChild.getBoundingClientRect().top + 3) < 1,
       `low=${low}, review=${complex}, high=${high}, highlight=${spot.style.display}`));
     samples.remove();
-    document.getElementById('pl-contrast-rescan').click();
-    check('page_contrast_rescan', () => assert(!document.getElementById('pl-sp-body').textContent.includes('Low contrast sample'), 'rescan drops removed text'));
+    __plGet('pl-contrast-rescan').click();
+    check('page_contrast_rescan', () => assert(!__plGet('pl-sp-body').textContent.includes('Low contrast sample'), 'rescan drops removed text'));
   } catch (e) { check('page_contrast_scan', () => ({ ok: false, detail: String(e) })); }
 
   // DESIGN.md preview and download feedback, without writing a real file.
   try {
-    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
-    document.querySelector('#pl-sidepanel [data-pv="colors"]').click();
-    document.getElementById('pl-open-dmd').click();
-    const modal = document.getElementById('pl-ds-modal');
+    __plQS('#pl-sidepanel [data-tab="page"]').click();
+    __plQS('#pl-sidepanel [data-pv="colors"]').click();
+    __plGet('pl-open-dmd').click();
+    const modal = __plGet('pl-ds-modal');
     const colors = modal.querySelector('[data-design-tab="colors"]');
     colors.click();
     check('design_md_preview_tabs', () => assert(modal.style.display === 'flex' &&
@@ -517,10 +523,10 @@ window.chrome = {
 
   // Release 2 Phase 1: expanded exports, accessibility audit, screenshot annotator
   try {
-    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
-    document.querySelector('#pl-sidepanel [data-pv="colors"]').click();
-    document.getElementById('pl-open-dmd').click();
-    const modal = document.getElementById('pl-ds-modal');
+    __plQS('#pl-sidepanel [data-tab="page"]').click();
+    __plQS('#pl-sidepanel [data-pv="colors"]').click();
+    __plGet('pl-open-dmd').click();
+    const modal = __plGet('pl-ds-modal');
     const model = window.PLDesign.extract();
     const md = window.PLDesign.markdown(model);
     const formats = window.PLDesign.exportFormats(model, md);
@@ -544,25 +550,25 @@ window.chrome = {
     auditFixture.id = 'a11y-fixture';
     auditFixture.innerHTML = `<h3>Jumped heading</h3><img id="a11y-img" width="20" height="20" src="${__shotUrl}"><input id="a11y-input" placeholder="no label"><button id="a11y-small" style="width:24px;height:24px"></button><div role="img" id="a11y-roleimg"></div>`;
     document.body.append(auditFixture);
-    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
-    document.querySelector('#pl-sidepanel [data-pv="a11y"]').click();
-    await waitFor(() => !!document.querySelector('.pl-a11y-score'), 5000);
-    const a11yText = document.getElementById('pl-sp-body').textContent;
+    __plQS('#pl-sidepanel [data-tab="page"]').click();
+    __plQS('#pl-sidepanel [data-pv="a11y"]').click();
+    await waitFor(() => !!__plQS('.pl-a11y-score'), 5000);
+    const a11yText = __plGet('pl-sp-body').textContent;
     check('a11y_scan_and_ui', () => assert(/Accessibility audit/.test(a11yText) && /Alt text/.test(a11yText) && /Form labels/.test(a11yText) && /Touch targets/.test(a11yText) && /Image is missing an alt attribute/.test(a11yText) && /Form field has no accessible label/.test(a11yText) && /Touch target is/.test(a11yText), `len=${a11yText.length}`));
-    document.querySelector('[data-cb="deuteranopia"]').click();
+    __plQS('[data-cb="deuteranopia"]').click();
     const filtered = document.body.style.filter.includes('pl-cb-deuteranopia');
-    document.querySelector('[data-cb="normal"]').click();
+    __plQS('[data-cb="normal"]').click();
     check('a11y_color_vision_toggle', () => assert(filtered && !document.body.style.filter, `filter=${document.body.style.filter}`));
-    document.getElementById('pl-a11y-taborder').click();
-    const boxes = document.querySelectorAll('.pl-a11y-numbox').length;
-    document.getElementById('pl-a11y-taborder').click();
-    check('a11y_tab_order_overlay', () => assert(boxes > 0 && document.querySelectorAll('.pl-a11y-numbox').length === 0, `boxes=${boxes}`));
+    __plGet('pl-a11y-taborder').click();
+    const boxes = __plQSA('.pl-a11y-numbox').length;
+    __plGet('pl-a11y-taborder').click();
+    check('a11y_tab_order_overlay', () => assert(boxes > 0 && __plQSA('.pl-a11y-numbox').length === 0, `boxes=${boxes}`));
     const copyFn = PLUtils.copyText;
     let copiedReport = '';
     PLUtils.copyText = async t => { copiedReport = String(t); return true; };
     try {
-      document.getElementById('pl-a11y-fmt').value = 'md';
-      document.getElementById('pl-a11y-copy').click();
+      __plGet('pl-a11y-fmt').value = 'md';
+      __plGet('pl-a11y-copy').click();
       await waitFor(() => copiedReport.length > 0, 2000);
       check('a11y_report_export', () => assert(/^# Accessibility Audit/.test(copiedReport) && /Image is missing an alt attribute/.test(copiedReport) && /Form field has no accessible label/.test(copiedReport), `bytes=${copiedReport.length}`));
     } finally { PLUtils.copyText = copyFn; }
@@ -570,12 +576,12 @@ window.chrome = {
   } catch (e) { check('a11y_scan_and_ui', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
   try {
-    document.querySelector('#pl-sidepanel [data-pv="overview"]').click();
+    __plQS('#pl-sidepanel [data-pv="overview"]').click();
     const base = document.createElement('canvas'); base.width = 200; base.height = 100;
     const bg = base.getContext('2d'); bg.fillStyle = '#ffffff'; bg.fillRect(0, 0, 200, 100);
     const opened = await window.__plAnnotatorTest.open(base.toDataURL('image/png'), 'selftest-annotated.png');
-    const modal = document.getElementById('pl-annot-modal');
-    const canvas = document.getElementById('pl-annot-canvas');
+    const modal = __plGet('pl-annot-modal');
+    const canvas = __plGet('pl-annot-canvas');
     modal.querySelector('[data-tool="redact"]').click();
     const r = canvas.getBoundingClientRect();
     const pt = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX: r.left + (x / 200) * r.width, clientY: r.top + (y / 100) * r.height }));
@@ -603,7 +609,7 @@ window.chrome = {
     modal.querySelector('#pl-annot-redo').click();
     const redone = window.__plAnnotatorTest.state().layers.length;
     check('annotator_undo_redo', () => assert(undone === 0 && redone === 1, `undo=${undone}, redo=${redone}`));
-    document.getElementById('pl-annot-close').click();
+    __plGet('pl-annot-close').click();
   } catch (e) { check('annotator_redact_layer', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
   // Phase 2: CSS panel, breakpoints, multi-page site capture, responsive overflow
@@ -612,11 +618,11 @@ window.chrome = {
     st.id = 'css-test-style';
     st.textContent = ':root { --selftest-brand: #123456; } @media (min-width: 777px) { #fixture { padding: 12px; } }';
     document.head.appendChild(st);
-    document.querySelector('#pl-sidepanel [data-tab="page"]').click();
-    document.querySelector('#pl-sidepanel [data-pv="css"]').click();
-    await waitFor(() => !!document.querySelector('#pl-css-copy-vars') || !!document.querySelector('.pl-stat-row'), 4000);
-    const cssText = document.getElementById('pl-sp-body').textContent;
-    const varRows = document.querySelectorAll('.pl-var-row').length;
+    __plQS('#pl-sidepanel [data-tab="page"]').click();
+    __plQS('#pl-sidepanel [data-pv="css"]').click();
+    await waitFor(() => !!__plQS('#pl-css-copy-vars') || !!__plQS('.pl-stat-row'), 4000);
+    const cssText = __plGet('pl-sp-body').textContent;
+    const varRows = __plQSA('.pl-var-row').length;
     check('page_css_panel_vars_breakpoints', () => assert(/Stylesheet overview/.test(cssText) && /CSS Variables/.test(cssText) && /\u2265777px/.test(cssText) && /--selftest-brand/.test(cssText) && varRows > 0, `vars=${varRows}, text=${cssText.slice(0, 160)}`));
     st.remove();
   } catch (e) { check('page_css_panel_vars_breakpoints', () => ({ ok: false, detail: String(e && e.message || e) })); }
@@ -654,16 +660,16 @@ window.chrome = {
       `palette=${merged.palette.length}, bps=${bp.join(',')}, fonts=${merged.fonts.length}, colors=${mergedHexes.slice(0, 5).join(',')}, links=${links.length}`));
     iframes.forEach(f => f.remove());
     window.__plSiteCaptureTest.open();
-    const modal = document.getElementById('pl-site-modal');
-    await waitFor(() => !!document.getElementById('pl-site-start'), 2000);
-    check('site_capture_modal_ui', () => assert(modal.style.display === 'flex' && !!document.getElementById('pl-site-max') && !!document.getElementById('pl-site-urls') && /Start scan/.test(modal.textContent), 'form rendered'));
+    const modal = __plGet('pl-site-modal');
+    await waitFor(() => !!__plGet('pl-site-start'), 2000);
+    check('site_capture_modal_ui', () => assert(modal.style.display === 'flex' && !!__plGet('pl-site-max') && !!__plGet('pl-site-urls') && /Start scan/.test(modal.textContent), 'form rendered'));
     window.__plSiteCaptureTest.close();
   } catch (e) { check('site_capture_extract_and_merge', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
   try {
     window.__plResponsiveTest.open('/tests/responsive-fixture.html');
-    await waitFor(() => document.querySelectorAll('#pl-resp-body iframe').length >= 3 && !!window.__plRespOverflow, 6000);
-    const fr0 = document.querySelector('#pl-resp-body iframe');
+    await waitFor(() => __plQSA('#pl-resp-body iframe').length >= 3 && !!window.__plRespOverflow, 6000);
+    const fr0 = __plQS('#pl-resp-body iframe');
     await new Promise(r => setTimeout(r, 500));
     const wide = fr0.contentDocument.createElement('div');
     wide.id = 'overflow-probe';
@@ -671,15 +677,153 @@ window.chrome = {
     fr0.contentDocument.body.appendChild(wide);
     window.__plRespOverflow.check();
     await new Promise(r => setTimeout(r, 300));
-    const summary = document.getElementById('pl-resp-overflow-summary').textContent;
-    const badge = document.querySelector('.pl-overflow-badge');
+    const summary = __plGet('pl-resp-overflow-summary').textContent;
+    const badge = __plQS('.pl-overflow-badge');
     const results = window.__plRespOverflow.results();
     check('responsive_overflow_check', () => assert(results.some(r => r && r.overflow && r.offenders.some(s => s.includes('#overflow-probe'))) && /Overflow: \d+ of \d+ device/.test(summary) && !!badge && /Overflow \+/.test(badge.textContent), `summary=${summary}, badge=${badge ? badge.textContent : 'none'}`));
     window.__plResponsiveTest.close();
   } catch (e) { check('responsive_overflow_check', () => ({ ok: false, detail: String(e && e.message || e) })); }
 
+  // Release 3: agent context, visual diff, live edit, unified QA report
+  try {
+    const ctx = await window.__plAgentTest.build('page');
+    const send = PLUtils.sendMsg;
+    let sentMsg = null;
+    PLUtils.sendMsg = async msg => { sentMsg = msg; return { ok: true, status: 200 }; };
+    try {
+      await window.__plAgentTest.push('report');
+    } finally { PLUtils.sendMsg = send; }
+    check('agent_context_build_and_push', () => assert(
+      ctx && ctx.version === 1 && ctx.page && ctx.page.url === location.href &&
+      ctx.design && typeof ctx.design.designMd === 'string' && ctx.accessibility && typeof ctx.accessibility.score === 'number' &&
+      ctx.css && ctx.css.counts && Array.isArray(ctx.css.breakpoints) &&
+      sentMsg && sentMsg.type === 'PL_AGENT_PUSH' && sentMsg.payload && sentMsg.payload.kind === 'report',
+      `keys=${Object.keys(ctx || {}).join(',')}, a11y=${ctx?.accessibility?.score}, bp=${ctx?.css?.breakpoints?.length || 0}`));
+  } catch (e) { check('agent_context_build_and_push', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  try {
+    const rc = document.createElement('canvas'); rc.width = 300; rc.height = 200;
+    const rg = rc.getContext('2d'); rg.fillStyle = '#ffffff'; rg.fillRect(0, 0, 300, 200);
+    window.__plVisualDiffTest.open();
+    await window.__plVisualDiffTest.load('ref-white.png', rc.toDataURL('image/png'));
+    const dstate = window.__plVisualDiffTest.state();
+    const overlayShown = __plGet('pl-diff-layer').style.display === 'block';
+    const diff = await window.__plVisualDiffTest.capture();
+    const preview = __plGet('pl-diff-preview');
+    const summary = __plGet('pl-diff-summary').textContent;
+    check('visual_diff_overlay_and_capture', () => assert(
+      overlayShown && dstate && dstate.img && dstate.naturalW === 300 && diff && diff.changed > 0 && diff.pct > 0 &&
+      diff.blob && diff.blob.size > 100 && /% changed/.test(summary) && /^blob:/.test(preview.src),
+      `overlay=${overlayShown}, pct=${diff?.pct?.toFixed(2)}, changed=${diff?.changed}, blob=${diff?.blob?.size}`));
+    window.__plVisualDiffTest.close();
+    check('visual_diff_close_cleans_overlay', () => assert(__plGet('pl-diff-layer').style.display === 'none' && __plGet('pl-diff-modal').style.display === 'none', 'closed'));
+  } catch (e) { check('visual_diff_overlay_and_capture', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  try {
+    const leFixture = document.createElement('div');
+    leFixture.id = 'live-edit-fixture';
+    leFixture.textContent = 'Live edit me';
+    leFixture.style.cssText = 'position:fixed;left:20px;top:120px;width:170px;height:48px;background:#ffffff;color:#111111;padding:8px;z-index:2147483000;';
+    document.body.appendChild(leFixture);
+    window.__plLiveEditTest.open();
+    const r = leFixture.getBoundingClientRect();
+    leFixture.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 20 }));
+    await new Promise(res => setTimeout(res, 60));
+    const st = window.__plLiveEditTest.state();
+    const initialCount = st ? st.applied.length : -1;
+    const selectedOk = st && st.currentEl === leFixture;
+    const dbgHit = document.elementsFromPoint(r.left + 20, r.top + 20).slice(0, 5).map(n => n.id || n.tagName);
+    const dbgFlags = window.__plLiveEditTest.flags();
+    const bg = __plGet('pl-ed-bg');
+    bg.value = '#ff0000'; bg.dispatchEvent(new Event('change', { bubbles: true }));
+    const pd = __plGet('pl-ed-padding');
+    pd.value = '24'; pd.dispatchEvent(new Event('change', { bubbles: true }));
+    const tx = __plGet('pl-ed-text');
+    tx.value = 'Edited copy'; tx.dispatchEvent(new Event('change', { bubbles: true }));
+    const afterEdit = { bg: getComputedStyle(leFixture).backgroundColor, pad: getComputedStyle(leFixture).paddingTop, text: leFixture.textContent, count: st.applied.length };
+    __plGet('pl-ed-undo').click();
+    const afterUndo = leFixture.textContent;
+    __plGet('pl-ed-redo').click();
+    const afterRedo = leFixture.textContent;
+    const copyFn = PLUtils.copyText;
+    let promptText = '';
+    PLUtils.copyText = async t => { promptText = String(t); return true; };
+    try { __plGet('pl-ed-copy-prompt').click(); await new Promise(res => setTimeout(res, 40)); } finally { PLUtils.copyText = copyFn; }
+    __plGet('pl-ed-reset-el').click();
+    const resetState = { text: leFixture.textContent, bg: getComputedStyle(leFixture).backgroundColor, pad: getComputedStyle(leFixture).paddingTop };
+    const resetOk = resetState.text === 'Live edit me' && resetState.bg === 'rgb(255, 255, 255)' && resetState.pad === '8px';
+    bg.value = '#00ff00'; bg.dispatchEvent(new Event('change', { bubbles: true }));
+    const appliedBeforeClose = st.applied.length;
+    window.__plLiveEditTest.close();
+    const modalClosed = __plGet('pl-edit-modal').style.display === 'none';
+    const persistedAfterClose = getComputedStyle(leFixture).backgroundColor === 'rgb(0, 255, 0)';
+    window.__plToggle(); // close PixelLens completely
+    const persistedAfterPixelLensClose = getComputedStyle(leFixture).backgroundColor === 'rgb(0, 255, 0)';
+    window.__plToggle(); // reopen PixelLens
+    window.__plLiveEditTest.open();
+    const reopenedCount = window.__plLiveEditTest.state().applied.length;
+    __plGet('pl-ed-reset-all').click();
+    const restoredAll = getComputedStyle(leFixture).backgroundColor === 'rgb(255, 255, 255)' && window.__plLiveEditTest.state().applied.length === 0;
+    window.__plLiveEditTest.close();
+    leFixture.remove();
+    check('live_edit_apply_undo_redo_copy_reset', () => assert(
+      selectedOk && initialCount === 0 && afterEdit.bg === 'rgb(255, 0, 0)' && afterEdit.pad === '24px' && afterEdit.text === 'Edited copy' &&
+      afterEdit.count === 3 && afterUndo === 'Live edit me' && afterRedo === 'Edited copy' &&
+      /Live edit me|Live Edit/.test(promptText) && /padding/.test(promptText) && resetOk &&
+      appliedBeforeClose === 1 && modalClosed && persistedAfterClose && persistedAfterPixelLensClose && reopenedCount === 1 && restoredAll,
+      `sel=${selectedOk}, count=${afterEdit.count}, bg=${afterEdit.bg}, pad=${afterEdit.pad}, undo=${afterUndo}, reset=${JSON.stringify(resetState)}, persist=${persistedAfterClose}, persistOff=${persistedAfterPixelLensClose}, modalClosed=${modalClosed}, reopened=${reopenedCount}, restoredAll=${restoredAll}`));
+  } catch (e) { check('live_edit_apply_undo_redo_copy_reset', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  try {
+    await window.__plQaReportTest.open();
+    await waitFor(() => !!__plQS('#pl-rep-preview pre') && __plGet('pl-rep-status').textContent.includes('Report ready'), 6000);
+    const report = await window.__plQaReportTest.build();
+    const previewText = __plQS('#pl-rep-preview pre').textContent;
+    const fmt = __plGet('pl-rep-fmt');
+    fmt.value = 'json'; fmt.dispatchEvent(new Event('change', { bubbles: true }));
+    const jsonPreview = __plQS('#pl-rep-preview pre').textContent;
+    const copyFn = PLUtils.copyText;
+    let copiedReport = '';
+    PLUtils.copyText = async t => { copiedReport = String(t); return true; };
+    try { fmt.value = 'md'; fmt.dispatchEvent(new Event('change', { bubbles: true })); __plGet('pl-rep-copy').click(); await new Promise(res => setTimeout(res, 40)); } finally { PLUtils.copyText = copyFn; }
+    check('qa_report_sheet_and_exports', () => assert(
+      report && report.page && report.accessibility && report.css && report.version === 1 &&
+      /^# PixelLens QA Report/.test(previewText) && /"accessibility"/.test(jsonPreview) &&
+      /^# PixelLens QA Report/.test(copiedReport) && /## Accessibility/.test(copiedReport),
+      `bytes=${previewText.length}, json=${jsonPreview.length}`));
+    window.__plQaReportTest.close();
+  } catch (e) { check('qa_report_sheet_and_exports', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
+  // 24. Hostile site CSS (global element rules + pseudo-elements like groq.com button::after) must not reach the UI.
+  try {
+    const hostile = document.createElement('style');
+    hostile.textContent = `
+      button { background: rgb(244, 62, 1) !important; color: red !important; font-size: 40px !important; }
+      button::after, [role="button"]::after { content: ""; position: absolute; inset: 0; background: rgb(244, 62, 1); z-index: -1; }
+      [role="button"] { background: rgb(244, 62, 1) !important; position: relative; z-index: 1; }
+      input, select, textarea, div { border-radius: 0 !important; }
+    `;
+    document.head.appendChild(hostile);
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const dock = __plQS('#pl-figma-bar');
+    const grip = __plGet('pl-dock-grip');
+    const kiwi = __plGet('pl-fig-kiwi');
+    const dockCs = getComputedStyle(dock);
+    const gripCs = getComputedStyle(grip);
+    const kiwiCs = getComputedStyle(kiwi);
+    const kiwiAfter = getComputedStyle(kiwi, '::after').content;
+    check('page_css_cannot_leak_into_ui', () => assert(
+      dockCs.backgroundColor === 'rgba(11, 18, 34, 0.96)' &&
+      gripCs.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      kiwiAfter === 'none' &&
+      /linear-gradient/.test(kiwiCs.backgroundImage) &&
+      kiwiCs.color !== 'rgb(255, 0, 0)',
+      `dockBg=${dockCs.backgroundColor}, gripBg=${gripCs.backgroundColor}, kiwiAfter=${kiwiAfter}, kiwiBg=${kiwiCs.backgroundImage.slice(0, 32)}`));
+    hostile.remove();
+  } catch (e) { check('page_css_cannot_leak_into_ui', () => ({ ok: false, detail: String(e && e.message || e) })); }
+
   const failed = results.filter(r => !r.ok).length;
-  document.getElementById('pl-selftest-results').innerHTML = results.map(r =>
+  __plGet('pl-selftest-results').innerHTML = results.map(r =>
     `<div class="${r.ok ? 'pass' : 'fail'}">${r.ok ? 'PASS' : 'FAIL'} ${r.name}<br><small>${r.detail.replace(/</g, '&lt;')}</small></div>`).join('') +
     `<hr><strong>${results.length - failed}/${results.length} passed</strong>`;
   window.__SELFTEST__ = { results, failed, passed: results.length - failed };

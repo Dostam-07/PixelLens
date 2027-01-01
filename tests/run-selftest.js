@@ -29,6 +29,11 @@ const freePort = () => new Promise(resolve => {
 });
 
 (async () => {
+  const cssSource = fs.readFileSync(path.join(root, 'extension', 'content.css'), 'utf8');
+  const cssBundle = fs.readFileSync(path.join(root, 'extension', 'content-css.js'), 'utf8');
+  if (!cssBundle.includes(JSON.stringify(cssSource))) {
+    throw new Error('extension/content-css.js is stale; run `node scripts/sync-css.js`');
+  }
   const [port, debugPort] = [await freePort(), await freePort()];
   await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${port}`;
@@ -111,7 +116,7 @@ const freePort = () => new Promise(resolve => {
         const resize = await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
         if (resize.error) throw new Error(JSON.stringify(resize.error));
         const r = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => {
-          const dock = document.querySelector('#pl-figma-bar');
+          const dock = (window.__plShadowRoot || document).querySelector('#pl-figma-bar');
           const tools = dock.querySelector('#pl-fig-tools');
           if (tools.getAttribute('aria-expanded') === 'false') tools.click();
           const bounds = dock.getBoundingClientRect();

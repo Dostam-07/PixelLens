@@ -49,6 +49,19 @@ Precision OLED dark-glass dock with zero overflow, tactile control hierarchy, a 
 
 ---
 
+## Release 3 — Unreleased (Current Source)
+
+New local workflow tools now in the source tree (not in the `v1.1.0` archive yet):
+
+- **Works on Every Site — Shadow DOM Isolated UI:** the entire PixelLens UI (dock, toolbars, side panel, modals, pinned cards, guides and overlays) now lives inside its own Shadow DOM (`#pl-root`) with an isolated constructable stylesheet, so page CSS — global `button` / `div` / `[role="button"]` rules and pseudo-elements such as full-size `button::after` layers — can no longer tint, cover or break the extension on heavy sites. UI and dynamic page effects also use constructable stylesheets, so strict `Content-Security-Policy` pages cannot block them.
+- **Local MCP server (`bridge/mcp.js`) + Agent Bridge:** start `node bridge/server.js`, use **⋯ → Send context to Agent (MCP)** or **Page → Overview → Send to Agent**, then connect Claude Code / Cursor / Windsurf / Cline / Continue to `node bridge/mcp.js`. Tools: `pixel_lens_health`, `pixel_lens_get_context`, `pixel_lens_get_accessibility`, `pixel_lens_get_design_system`, `pixel_lens_get_qa_summary`, `pixel_lens_capture_url`, `pixel_lens_pull_figma`.
+- **Visual Diff:** **Tools → Visual Diff**, `⋯ → Visual Diff…`, or **Page → Overview → Visual Diff** — load a Figma export/screenshot, overlay it over the live page (opacity / difference / exclusion), align scale and offset, capture a pixel diff report, download diff PNG, or open it in the annotator.
+- **Live Edit:** **Tools → Live Edit**, `⋯ → Live Edit…`, or **Page → Overview → Live Edit** — click any element and temporarily edit text, colors, typography, padding/margin/gap/radius, width/height, move X/Y and opacity. Undo/redo, per-change revert, reset element, restore page, copy CSS diff, Tailwind classes, or AI prompt. Edits stay on the page until you click **Restore page** or refresh/navigate — even if you close Live Edit or close PixelLens.
+- **Unified QA Report:** **Tools → QA Report**, `⋯ → QA report…`, or **Page → Overview → QA Report** — combines Accessibility, CSS/breakpoints, overflow, visual diff, live edits, selected element and Site Capture into one Markdown / HTML / JSON report; copy, download, or send to Agent.
+- **Figma System JSON import:** Site Capture results can now download `*.pixellens-system.json`; import it in the Figma plugin to create Variables (colors/spacing/radii), Paint Styles, Text Styles, and component variants, plus a visual design-system sheet.
+
+---
+
 ## What's New in Release 2 (v1.1.0)
 
 All secondary surfaces now use the **same right-side sheet pattern** as the Side Panel — no more mixed centered popups, right drawers and floating dialogs. Every sheet slides from the right, closes with `Esc` or a backdrop click, and keeps the same header/action layout.
@@ -165,6 +178,7 @@ Side-by-side comparison captured from live **`apple.com`** at **`1920 × 1080` D
 
 ## Highlights
 
+- **Works on Every Site — Shadow DOM Isolated UI & CSP Safe:** the whole UI renders inside a Shadow DOM host (`#pl-root`) with its stylesheet adopted through a constructable stylesheet. Host page CSS and pseudo-elements cannot leak in, inherited properties are reset, and strict `style-src` CSPs cannot block the UI, Element Outlines, Side Panel padding or scrollbar hiding. CSS is bundled by `node scripts/sync-css.js` into `extension/content-css.js` and injected automatically.
 - **Draggable Capture-First Dock:**
   - Drag anywhere using the left 6-dot grip; double-click resets to bottom-center (`pl_dock_pos` persisted). Automatically adds `.pl-top-dock` and flips tooltips, popovers, and the Measure strip downward when parked near the top of the screen.
   - Inline live **viewport chip** (`1920 × 1080`) opens quick **Phone**, **Tablet**, **Desktop**, and **Tailwind Breakpoint** (`sm 640` – `2xl 1536`) presets.
@@ -255,7 +269,13 @@ Listens strictly on **`http://localhost:4789`** (bound to `127.0.0.1` — requir
 4. **CSS & Breakpoints:** go to **Page → CSS**. Check the Breakpoints chips, CSS Variables colors/swatches, type in the variable filter, click one variable to copy `var(--name)`, and click a breakpoint chip to open Responsive at that width. Select an element first with Inspect (`1`) to see Matched Rules.
 5. **Responsive overflow:** press **`R`**, check the extra bar with detected breakpoints, click **Recheck overflow**, and click a red **Overflow +Npx** badge to see the offending selectors.
 6. **Exports:** click **Get DESIGN.md** → **Exports** tab. Pick `AGENTS.md`, `Tailwind v4 @theme (OKLCH)`, `shadcn/ui Theme`, etc. and test Copy / Download.
-7. **Site Capture:** go to **Page → Overview** → **Capture site…**. Keep **Follow same-origin links** checked, set **Max pages** to 3, click **Start scan**. Check the page list, then test **Download DESIGN.md**, **Download AGENTS.md**, **JSON report**, **CSV report**, and **All Design ZIP**. Uses same-origin pages only; a site that blocks iframes will show failed pages — that is expected.
+7. **Site Capture:** go to **Page → Overview** → **Capture site…**. Keep **Follow same-origin links** checked, set **Max pages** to 3, click **Start scan**. Check the page list, then test **Download DESIGN.md**, **Download AGENTS.md**, **JSON report**, **CSV report**, **Figma System JSON**, and **All Design ZIP**. Uses same-origin pages only; a site that blocks iframes will show failed pages — that is expected.
+8. **Visual Diff:** open `⋯ → Visual Diff…`, choose a screenshot/Figma export, adjust opacity/scale/offset, click **Capture diff report**, then try **Download diff PNG** and **Open in Annotator**.
+9. **Live Edit:** open **Tools → Live Edit** (or `⋯ → Live Edit…`), click an element on the page, change Background/Padding/Text, test **Undo / Redo**, **Copy CSS diff**, **Copy CSS/AI prompt**, **Reset element**, and **Restore page**. Close the sheet or close PixelLens and confirm the edit stays on the page; reopen Live Edit and click **Restore page** to return to the original.
+10. **QA Report:** open `⋯ → QA report…`, switch Markdown/HTML/JSON, then test **Copy**, **Download**, and **Send to Agent (MCP)**.
+11. **MCP Agent:** in one terminal run `node bridge/server.js`; in another run `node bridge/mcp.js` (or configure it in your MCP client). In Chrome click **Page → Overview → Send to Agent**, then call `pixel_lens_get_qa_summary` or `pixel_lens_get_context` from the agent.
+12. **Figma System JSON:** run Site Capture, click **Figma System JSON**, then import the downloaded `*-pixellens-system.json` in the Figma plugin's Import tab; it should create a new Design System page with Variables, Styles, swatches, type samples and component variants.
+13. **Works everywhere (UI isolation):** open a site with heavy global CSS such as `groq.com`, press `Alt+R`, and confirm the dark dock renders normally (no page colours bleeding into the dock or buttons, no stray pseudo-element overlays). On a strict-CSP page, check **Tools → Outlines** and the **Side Panel** still style the page.
 
 ---
 
@@ -324,8 +344,9 @@ Runs strictly on **`http://localhost:4789`** (bound to `127.0.0.1`) with zero np
 ├── extension/        # Chrome Extension (Manifest V3, zero dependencies)
 │   ├── icons/        # 16/32/48/128px PNG icons & favicon
 │   ├── background.js # Service worker (injection, DNR, CORS proxy, tab capture)
-│   ├── content.js    # Draggable dock, Measure/guides, overlays, Side Panel, Responsive Mode
+│   ├── content.js    # Draggable dock, Measure/guides, overlays, Side Panel, Responsive Mode (Shadow DOM isolated)
 │   ├── content.css   # Scoped #pl-* OLED dark glass styling
+│   ├── content-css.js # Generated shadow-root stylesheet text (node scripts/sync-css.js)
 │   ├── figma-engine.js
 │   ├── kiwi-writer.js
 │   ├── export-engine.js
@@ -342,12 +363,13 @@ Runs strictly on **`http://localhost:4789`** (bound to `127.0.0.1`) with zero np
 │   ├── ui.html       # Import, Image → AL, and URL / Local tabs
 │   └── README.md
 ├── bridge/           # Optional loopback Node.js server (http://localhost:4789)
-│   ├── server.js     # /health, /push, /pull, and headless CDP /capture endpoints
+│   ├── server.js     # /health, /push, /pull, /agent/context, headless CDP /capture
+│   ├── mcp.js        # Zero-dependency MCP stdio server for AI coding agents
 │   └── README.md
 ├── scripts/
 │   └── build-release.js # Zero-dependency release ZIP builder
 ├── releases/         # Downloadable release archives + SHA-256 checksums
-├── tests/            # Self-test fixture, site-capture fixtures & headless smoke runners
+├── tests/            # Self-test fixtures, site-capture fixtures, MCP check & smoke runners
 ├── assets/           # README screenshots & demo GIFs
 ├── CHANGELOG.md      # Release notes
 ├── LICENSE           # MIT License
@@ -371,6 +393,10 @@ Issues and pull requests are welcome!
 - Check syntax across scripts:
   ```bash
   node --check extension/content.js extension/figma-engine.js extension/kiwi-writer.js extension/export-engine.js extension/design-md-engine.js extension/utils.js extension/background.js
+  ```
+  After editing `extension/content.css`, regenerate the shadow-root CSS bundle:
+  ```bash
+  node scripts/sync-css.js
   ```
 - Build a release package (reads the version from `extension/manifest.json`):
   ```bash
